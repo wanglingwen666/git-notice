@@ -84,7 +84,9 @@ _git_notice_parse_buffer() {
     fi
   done
 
-  (( closing_index == 0 || closing_index == ${#buffer} )) || [[ "${buffer[closing_index + 1]}" != '"' ]] || return 1
+  if (( closing_index > 0 && closing_index < ${#buffer} )); then
+    [[ "${buffer[closing_index + 1]}" == [[:space:]] ]] || return 1
+  fi
 
   typeset -g GIT_NOTICE_PARSE_BEFORE="${buffer[1,opening_end]}"
   typeset -g GIT_NOTICE_PARSE_MESSAGE

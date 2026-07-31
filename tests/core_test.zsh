@@ -71,6 +71,10 @@ buffer='git commit -m "修复""拼接"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '拒绝相邻拼接的双引号消息'
 
+buffer='git commit -m "修复"拼接'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝闭合引号后的裸文本拼接'
+
 _git_notice_candidates 'f'
 assert_equal \
   'feat: :sparkles: |fix: :bug: ' \
