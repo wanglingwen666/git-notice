@@ -54,14 +54,32 @@ assert_equal \
 buffer='git commit -m "fix: :bug: 修复登录状态"'
 _git_notice_rewrite_command "$buffer" "${#buffer}"
 assert_equal complete "$GIT_NOTICE_REWRITE_STATUS" '完整消息允许原生回车'
+assert_equal "$buffer" "$REPLY" '完整消息保持原命令'
+
+buffer='git commit -m "fix: :bug: 修复登录状态'
+_git_notice_rewrite_command "$buffer" "${#buffer}"
+assert_equal delegate "$GIT_NOTICE_REWRITE_STATUS" '未闭合完整消息不允许原生提交'
+assert_equal "$buffer" "$REPLY" '未闭合消息保持原命令'
 
 buffer='git commit -m "fix: :bug: "'
 _git_notice_rewrite_command "$buffer" "${#buffer}"
 assert_equal incomplete "$GIT_NOTICE_REWRITE_STATUS" '空描述阻止提交'
+assert_equal "$buffer" "$REPLY" '空描述保持原命令'
 
 buffer='git commit -m "fix: :sparkles: 用户主动输入"'
 _git_notice_rewrite_command "$buffer" "${#buffer}"
 assert_equal delegate "$GIT_NOTICE_REWRITE_STATUS" '不纠正用户主动输入的不同 Gitmoji'
+assert_equal "$buffer" "$REPLY" '委托时保持原命令'
+
+buffer='git commit -m "feat(auth): 添加登录"'
+_git_notice_rewrite_command "$buffer" "${#buffer}"
+assert_equal delegate "$GIT_NOTICE_REWRITE_STATUS" '带 scope 的 feat 前缀不自动改写'
+assert_equal "$buffer" "$REPLY" '带 scope 的 feat 保持原命令'
+
+buffer='git commit -m "fix(core): 修复登录"'
+_git_notice_rewrite_command "$buffer" "${#buffer}"
+assert_equal delegate "$GIT_NOTICE_REWRITE_STATUS" '带 scope 的 fix 前缀不自动改写'
+assert_equal "$buffer" "$REPLY" '带 scope 的 fix 保持原命令'
 
 buffer='git commit -m "新增测试"'
 _git_notice_rewrite_command "$buffer" "${#buffer}"

@@ -34,14 +34,15 @@ _git_notice_rewrite_command() {
 
   local buffer="$1"
   local -i cursor="$2"
-  local type formatted
+  local type formatted original="$buffer"
   typeset -g REPLY="$buffer"
   typeset -g GIT_NOTICE_REWRITE_STATUS=delegate
 
   _git_notice_parse_buffer "$buffer" "$cursor" || return 0
 
-  if _git_notice_is_complete_message "$GIT_NOTICE_PARSE_MESSAGE"; then
+  if (( GIT_NOTICE_PARSE_CLOSED )) && _git_notice_is_complete_message "$GIT_NOTICE_PARSE_MESSAGE"; then
     GIT_NOTICE_REWRITE_STATUS=complete
+    REPLY="$original"
     return 0
   fi
 
@@ -49,10 +50,12 @@ _git_notice_rewrite_command() {
     if [[ -z "${GIT_NOTICE_MESSAGE_SUBJECT//[[:space:]]/}" ]]; then
       GIT_NOTICE_REWRITE_STATUS=incomplete
     fi
+    REPLY="$original"
     return 0
   fi
 
   if _git_notice_has_conventional_prefix "$GIT_NOTICE_PARSE_MESSAGE"; then
+    REPLY="$original"
     return 0
   fi
 
@@ -60,7 +63,10 @@ _git_notice_rewrite_command() {
   case "$GIT_NOTICE_INFER_STATUS" in
     (unique)
       type="$REPLY"
-      _git_notice_format_message "$type" "$GIT_NOTICE_PARSE_MESSAGE" || return 0
+      _git_notice_format_message "$type" "$GIT_NOTICE_PARSE_MESSAGE" || {
+        REPLY="$original"
+        return 0
+      }
       formatted="$REPLY"
       REPLY="${GIT_NOTICE_PARSE_BEFORE}${formatted}${GIT_NOTICE_PARSE_AFTER}"
       GIT_NOTICE_REWRITE_STATUS=rewritten
@@ -72,4 +78,6 @@ _git_notice_rewrite_command() {
       GIT_NOTICE_REWRITE_STATUS=delegate
       ;;
   esac
+
+  [[ "$GIT_NOTICE_REWRITE_STATUS" == rewritten ]] || REPLY="$original"
 }

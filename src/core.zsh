@@ -159,9 +159,11 @@ _git_notice_has_conventional_prefix() {
   emulate -L zsh
 
   local message="$1"
-  local type
+  local type expression
   for type in "${GIT_NOTICE_TYPES[@]}"; do
     [[ "$message" == "${type}:"* ]] && return 0
+    expression="^${type}\\([^)]+\\):"
+    [[ "$message" =~ $expression ]] && return 0
   done
   return 1
 }
