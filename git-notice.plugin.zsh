@@ -1,0 +1,2 @@
+typeset -gr GIT_NOTICE_ROOT="${${(%):-%N}:A:h}"
+source "${GIT_NOTICE_ROOT}/src/core.zsh"
