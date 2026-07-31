@@ -81,3 +81,176 @@ _git_notice_rewrite_command() {
 
   [[ "$GIT_NOTICE_REWRITE_STATUS" == rewritten ]] || REPLY="$original"
 }
+
+typeset -gi GIT_NOTICE_ENABLED=1
+typeset -gi GIT_NOTICE_WIDGETS_INITIALIZED=0
+typeset -g GIT_NOTICE_RENDERER=standalone
+typeset -g GIT_NOTICE_ACTIVE_SUGGESTION=''
+typeset -g GIT_NOTICE_LAST_BUFFER=''
+typeset -gi GIT_NOTICE_LAST_CURSOR=-1
+typeset -g GIT_NOTICE_LAST_FULL_SUGGESTION=''
+typeset -g GIT_NOTICE_HIGHLIGHT_STYLE="${GIT_NOTICE_HIGHLIGHT_STYLE:-fg=8}"
+typeset -ga GIT_NOTICE_COMPLETION_CANDIDATES
+GIT_NOTICE_COMPLETION_CANDIDATES=()
+
+_git_notice_clear_display() {
+  POSTDISPLAY=''
+  GIT_NOTICE_ACTIVE_SUGGESTION=''
+  region_highlight=("${(@)region_highlight:#*memo=git-notice}")
+}
+
+_git_notice_line_pre_redraw() {
+  emulate -L zsh
+
+  if (( ! GIT_NOTICE_ENABLED )) || [[ "$GIT_NOTICE_RENDERER" != standalone ]]; then
+    [[ -n "$GIT_NOTICE_ACTIVE_SUGGESTION" ]] && _git_notice_clear_display
+    return 0
+  fi
+
+  local full
+  if [[ "$BUFFER" == "$GIT_NOTICE_LAST_BUFFER" && "$CURSOR" == "$GIT_NOTICE_LAST_CURSOR" ]]; then
+    full="$GIT_NOTICE_LAST_FULL_SUGGESTION"
+  else
+    _git_notice_suggestion_for_buffer "$BUFFER" "$CURSOR"
+    full="$REPLY"
+    GIT_NOTICE_LAST_BUFFER="$BUFFER"
+    GIT_NOTICE_LAST_CURSOR="$CURSOR"
+    GIT_NOTICE_LAST_FULL_SUGGESTION="$full"
+  fi
+
+  if [[ -n "$full" && "$full" == "$BUFFER"* ]]; then
+    POSTDISPLAY="${full#"$BUFFER"}"
+    GIT_NOTICE_ACTIVE_SUGGESTION="$POSTDISPLAY"
+    region_highlight=("${(@)region_highlight:#*memo=git-notice}")
+    region_highlight+=("${#BUFFER} $(( ${#BUFFER} + ${#POSTDISPLAY} )) ${GIT_NOTICE_HIGHLIGHT_STYLE} memo=git-notice")
+  else
+    _git_notice_clear_display
+  fi
+}
+
+_git_notice_forward_char() {
+  emulate -L zsh
+
+  if (( GIT_NOTICE_ENABLED )) \
+    && [[ "$GIT_NOTICE_RENDERER" == standalone ]] \
+    && [[ -n "$GIT_NOTICE_ACTIVE_SUGGESTION" ]] \
+    && [[ "$POSTDISPLAY" == "$GIT_NOTICE_ACTIVE_SUGGESTION" ]] \
+    && (( CURSOR == ${#BUFFER} )); then
+    BUFFER+="$GIT_NOTICE_ACTIVE_SUGGESTION"
+    CURSOR="${#BUFFER}"
+    _git_notice_clear_display
+    return 0
+  fi
+
+  zle git-notice-orig-forward-char
+}
+
+_git_notice_tab_applicable() {
+  emulate -L zsh
+  setopt local_options extended_glob
+
+  GIT_NOTICE_COMPLETION_CANDIDATES=()
+  _git_notice_parse_buffer "$BUFFER" "$CURSOR" || return 1
+  (( GIT_NOTICE_PARSE_CURSOR_IN_MESSAGE )) || return 1
+  (( CURSOR == ${#BUFFER} )) || return 1
+  (( ! GIT_NOTICE_PARSE_CLOSED )) || return 1
+  [[ -z "$GIT_NOTICE_PARSE_MESSAGE" || "$GIT_NOTICE_PARSE_MESSAGE" == [a-z]## ]] || return 1
+  _git_notice_candidates "$GIT_NOTICE_PARSE_MESSAGE" || return 1
+  GIT_NOTICE_COMPLETION_CANDIDATES=("${reply[@]}")
+}
+
+_git_notice_completion() {
+  emulate -L zsh
+
+  (( ${#GIT_NOTICE_COMPLETION_CANDIDATES} > 0 )) || return 1
+
+  local -a values descriptions
+  local value type
+  values=()
+  descriptions=()
+  for value in "${GIT_NOTICE_COMPLETION_CANDIDATES[@]}"; do
+    type="${value%%:*}"
+    values+=("${value% }")
+    descriptions+=("${type}  ${GIT_NOTICE_EMOJI[$type]}")
+  done
+
+  compadd -Q -S ' ' -d descriptions -- "${values[@]}"
+}
+
+_git_notice_tab_widget() {
+  if (( GIT_NOTICE_ENABLED )) && _git_notice_tab_applicable; then
+    zle git-notice-complete
+  else
+    zle git-notice-orig-tab
+  fi
+}
+
+_git_notice_accept_line() {
+  emulate -L zsh
+
+  if (( ! GIT_NOTICE_ENABLED )); then
+    zle git-notice-orig-accept-line
+    return
+  fi
+
+  _git_notice_rewrite_command "$BUFFER" "$CURSOR"
+  case "$GIT_NOTICE_REWRITE_STATUS" in
+    (rewritten)
+      BUFFER="$REPLY"
+      CURSOR="${#BUFFER}"
+      GIT_NOTICE_LAST_BUFFER=''
+      GIT_NOTICE_LAST_CURSOR=-1
+      GIT_NOTICE_LAST_FULL_SUGGESTION=''
+      _git_notice_clear_display
+      zle redisplay
+      ;;
+    (complete)
+      _git_notice_clear_display
+      zle git-notice-orig-accept-line
+      ;;
+    (incomplete)
+      zle -M 'git-notice: 请输入非空提交描述'
+      ;;
+    (ambiguous)
+      zle -M 'git-notice: 无法唯一推导，请先用 Tab 选择类型'
+      ;;
+    (delegate)
+      _git_notice_clear_display
+      zle git-notice-orig-accept-line
+      ;;
+  esac
+}
+
+_git_notice_line_init() {
+  GIT_NOTICE_LAST_BUFFER=''
+  GIT_NOTICE_LAST_CURSOR=-1
+  GIT_NOTICE_LAST_FULL_SUGGESTION=''
+  GIT_NOTICE_ACTIVE_SUGGESTION=''
+}
+
+_git_notice_init_widgets() {
+  (( GIT_NOTICE_WIDGETS_INITIALIZED )) && return 0
+
+  zmodload zsh/complete || return 1
+  autoload -Uz add-zle-hook-widget
+
+  zle -A forward-char git-notice-orig-forward-char
+  zle -N forward-char _git_notice_forward_char
+
+  zle -A accept-line git-notice-orig-accept-line
+  zle -N accept-line _git_notice_accept_line
+
+  local tab_binding tab_widget
+  tab_binding="$(bindkey '^I')"
+  tab_widget="${tab_binding##* }"
+  [[ -n "$tab_widget" && "$tab_widget" != undefined-key ]] || tab_widget=expand-or-complete
+  zle -A "$tab_widget" git-notice-orig-tab
+  zle -C git-notice-complete complete-word _git_notice_completion
+  zle -N git-notice-tab _git_notice_tab_widget
+  bindkey '^I' git-notice-tab
+
+  add-zle-hook-widget line-pre-redraw _git_notice_line_pre_redraw
+  add-zle-hook-widget line-init _git_notice_line_init
+
+  GIT_NOTICE_WIDGETS_INITIALIZED=1
+}

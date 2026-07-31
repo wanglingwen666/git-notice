@@ -92,6 +92,324 @@ _git_notice_rewrite_command "$buffer" "${#buffer}"
 assert_equal delegate "$GIT_NOTICE_REWRITE_STATUS" '非 Git 仓库委托原生回车'
 cd "$widget_original_directory"
 
+typeset -ga TEST_ZLE_CALLS
+TEST_ZLE_CALLS=()
+
+zle() {
+  TEST_ZLE_CALLS+=("$*")
+}
+
+typeset -ga region_highlight
+region_highlight=()
+GIT_NOTICE_ENABLED=1
+GIT_NOTICE_RENDERER=standalone
+BUFFER='git commit -m "'
+CURSOR="${#BUFFER}"
+cd "$widget_repo"
+_git_notice_reset_cache
+_git_notice_line_pre_redraw
+cd "$widget_original_directory"
+assert_equal 'fix: :bug: ' "$POSTDISPLAY" 'line-pre-redraw 生成灰字'
+assert_equal 'fix: :bug: ' "$GIT_NOTICE_ACTIVE_SUGGESTION" '记录当前可接受建议'
+
+CURSOR=$(( ${#BUFFER} - 1 ))
+cd "$widget_repo"
+_git_notice_line_pre_redraw
+cd "$widget_original_directory"
+assert_equal '' "$POSTDISPLAY" '仅移动光标也会清理灰字'
+
+CURSOR="${#BUFFER}"
+cd "$widget_repo"
+_git_notice_line_pre_redraw
+cd "$widget_original_directory"
+_git_notice_forward_char
+assert_equal \
+  'git commit -m "fix: :bug: ' \
+  "$BUFFER" \
+  '右方向键接受 git-notice 灰字'
+assert_equal '' "$POSTDISPLAY" '接受后清空 POSTDISPLAY'
+
+TEST_ZLE_CALLS=()
+GIT_NOTICE_ACTIVE_SUGGESTION=''
+BUFFER='echo hello'
+CURSOR="${#BUFFER}"
+_git_notice_forward_char
+assert_equal \
+  'git-notice-orig-forward-char' \
+  "${TEST_ZLE_CALLS[-1]}" \
+  '非建议场景委托原始 forward-char'
+
+TEST_ZLE_CALLS=()
+BUFFER='git commit -m "修复登录状态"'
+CURSOR="${#BUFFER}"
+cd "$widget_repo"
+_git_notice_reset_cache
+_git_notice_accept_line
+cd "$widget_original_directory"
+assert_equal \
+  'git commit -m "fix: :bug: 修复登录状态"' \
+  "$BUFFER" \
+  '第一次回车只改写 BUFFER'
+assert_equal redisplay "${TEST_ZLE_CALLS[-1]}" '第一次回车只触发 redisplay'
+
+TEST_ZLE_CALLS=()
+_git_notice_accept_line
+assert_equal \
+  'git-notice-orig-accept-line' \
+  "${TEST_ZLE_CALLS[-1]}" \
+  '完整消息第二次回车委托原始 accept-line'
+
+TEST_ZLE_CALLS=()
+BUFFER='echo hello'
+CURSOR="${#BUFFER}"
+_git_notice_tab_widget
+assert_equal \
+  'git-notice-orig-tab' \
+  "${TEST_ZLE_CALLS[-1]}" \
+  '非目标上下文 Tab 委托原 Widget'
+
+TEST_ZLE_CALLS=()
+BUFFER='git commit -m "unknown'
+CURSOR="${#BUFFER}"
+_git_notice_tab_widget
+assert_equal \
+  'git-notice-orig-tab' \
+  "${TEST_ZLE_CALLS[-1]}" \
+  '无候选类型前缀时 Tab 委托原 Widget'
+
+TEST_ZLE_CALLS=()
+BUFFER='git commit -m "新增测试"'
+CURSOR="${#BUFFER}"
+cd "$widget_repo"
+_git_notice_reset_cache
+_git_notice_accept_line
+cd "$widget_original_directory"
+assert_equal \
+  '-M git-notice: 无法唯一推导，请先用 Tab 选择类型' \
+  "${TEST_ZLE_CALLS[-1]}" \
+  '歧义描述通过 ZLE 消息阻止执行'
+
+unfunction zle
+
+zmodload zsh/zpty
+zmodload zsh/zselect
+
+_widget_zpty_read_until() {
+  emulate -L zsh
+
+  local needle="$1" chunk
+  local -i attempt
+  typeset -g WIDGET_ZPTY_OUTPUT=''
+  for (( attempt = 1; attempt <= 50; attempt += 1 )); do
+    zselect -t 10 -r "$WIDGET_ZPTY_FD" || continue
+    zpty -r -t git_notice_completion_zsh chunk || continue
+    WIDGET_ZPTY_OUTPUT+="$chunk"
+    [[ "$WIDGET_ZPTY_OUTPUT" == *"$needle"* ]] && return 0
+  done
+  return 1
+}
+
+_widget_zpty_drain() {
+  emulate -L zsh
+
+  local chunk
+  local -i attempt
+  typeset -g WIDGET_ZPTY_OUTPUT=''
+  for (( attempt = 1; attempt <= 20; attempt += 1 )); do
+    zselect -t 1 -r "$WIDGET_ZPTY_FD" || return 0
+    zpty -r -t git_notice_completion_zsh chunk || continue
+    WIDGET_ZPTY_OUTPUT+="$chunk"
+  done
+}
+
+_widget_zpty_drain_pending() {
+  emulate -L zsh
+
+  local chunk
+  local -i attempt
+  for (( attempt = 1; attempt <= 20; attempt += 1 )); do
+    zselect -t 1 -r "$WIDGET_ZPTY_FD" || return 0
+    zpty -r -t git_notice_completion_zsh chunk || continue
+    WIDGET_ZPTY_SCENE_OUTPUT+="$chunk"
+  done
+}
+
+_widget_zpty_type() {
+  emulate -L zsh
+
+  local input="$1" character
+  local -i index
+  for (( index = 1; index <= ${#input}; index += 1 )); do
+    character="${input[index]}"
+    zpty -wn git_notice_completion_zsh "$character" || return 1
+  done
+}
+
+_widget_zpty_wait_for_file() {
+  emulate -L zsh
+
+  local file="$1"
+  local -i attempt
+  for (( attempt = 1; attempt <= 100; attempt += 1 )); do
+    [[ -f "$file" ]] && return 0
+    command sleep 0.05
+  done
+  return 1
+}
+
+_widget_zpty_read_observation() {
+  emulate -L zsh
+
+  [[ -f "$WIDGET_ZPTY_OBSERVATION" ]] || return 1
+
+  local -a lines
+  lines=("${(@f)$(<"$WIDGET_ZPTY_OBSERVATION")}")
+  [[ "${lines[1]-}" == git-notice-zle-observation-v1 ]] || return 1
+  typeset -g WIDGET_ZPTY_BUFFER="${lines[2]-}"
+  typeset -ga WIDGET_ZPTY_CANDIDATES
+  WIDGET_ZPTY_CANDIDATES=("${lines[@]:2}")
+}
+
+_widget_zpty_wait_for_observation() {
+  emulate -L zsh
+
+  local expected_buffer="$1"
+  local required_first="${2-}"
+  local required_second="${3-}"
+  local candidates
+  local -i attempt
+  for (( attempt = 1; attempt <= 100; attempt += 1 )); do
+    _widget_zpty_drain_pending
+    if _widget_zpty_read_observation; then
+      candidates="${(j:|:)WIDGET_ZPTY_CANDIDATES}"
+      if [[ "$WIDGET_ZPTY_BUFFER" == "$expected_buffer" ]] \
+        && [[ -z "$required_first" || "$candidates" == *"$required_first"* ]] \
+        && [[ -z "$required_second" || "$candidates" == *"$required_second"* ]]; then
+        return 0
+      fi
+    fi
+    command sleep 0.05
+  done
+  return 1
+}
+
+_widget_zpty_reset_line() {
+  zpty -wn git_notice_completion_zsh $'\x03'
+}
+
+WIDGET_ZPTY_OBSERVATION="$widget_repo/.git-notice-zle-observation"
+WIDGET_ZPTY_READY="$widget_repo/.git-notice-zle-ready"
+WIDGET_ZPTY_SETUP="$widget_repo/.git-notice-zle-setup.zsh"
+WIDGET_ZPTY_ZDOTDIR="$widget_repo/.git-notice-zdotdir"
+WIDGET_ZPTY_HOOK_STATUS="$widget_repo/.git-notice-zle-hook-status"
+WIDGET_ZPTY_PROMPT="GIT_NOTICE_READY_${$}_${RANDOM}"
+command mkdir -p "$WIDGET_ZPTY_ZDOTDIR"
+{
+  print -r -- '_git_notice_test_observe() {'
+  print -r -- "  local observation=${(q)WIDGET_ZPTY_OBSERVATION}"
+  print -r -- '  local temporary="${observation}.tmp"'
+  print -r -- '  {'
+  print -r -- '    print -r -- git-notice-zle-observation-v1'
+  print -r -- '    print -r -- "$BUFFER"'
+  print -r -- '    print -rl -- "${GIT_NOTICE_COMPLETION_CANDIDATES[@]}"'
+  print -r -- '  } >| "$temporary"'
+  print -r -- '  command mv -f -- "$temporary" "$observation"'
+  print -r -- '}'
+  print -r -- 'autoload -Uz add-zle-hook-widget'
+  print -r -- 'add-zle-hook-widget line-pre-redraw _git_notice_test_observe'
+  print -r -- "zstyle -L zle-line-pre-redraw widgets >| ${(q)WIDGET_ZPTY_HOOK_STATUS}"
+  print -r -- "PS1=${(q)WIDGET_ZPTY_PROMPT}"
+  print -r -- ": >| ${(q)WIDGET_ZPTY_READY}"
+} > "$WIDGET_ZPTY_SETUP"
+
+{
+  print -r -- "cd -- ${(q)widget_repo}"
+  print -r -- "source ${(q)TEST_ROOT}/git-notice.plugin.zsh"
+  print -r -- "source ${(q)WIDGET_ZPTY_SETUP}"
+} > "$WIDGET_ZPTY_ZDOTDIR/.zshrc"
+
+zpty -e git_notice_completion_zsh \
+  "ZDOTDIR=${(q)WIDGET_ZPTY_ZDOTDIR}" \
+  /bin/zsh -d -i
+WIDGET_ZPTY_FD="$REPLY"
+_widget_zpty_wait_for_file "$WIDGET_ZPTY_READY" &&
+  _widget_zpty_read_until "$WIDGET_ZPTY_PROMPT"
+zpty_status=$?
+if (( zpty_status == 0 )); then
+  _widget_zpty_drain
+else
+  zpty_startup_output="$WIDGET_ZPTY_OUTPUT"
+  _widget_zpty_drain
+  WIDGET_ZPTY_OUTPUT="$zpty_startup_output$WIDGET_ZPTY_OUTPUT"
+  print -u2 -r -- "  zpty startup output: ${(qqq)WIDGET_ZPTY_OUTPUT}"
+  if [[ -f "$WIDGET_ZPTY_HOOK_STATUS" ]]; then
+    print -u2 -r -- "  zpty hook status: $(<"$WIDGET_ZPTY_HOOK_STATUS")"
+  fi
+fi
+assert_status 0 "$zpty_status" 'zpty 初始化完成'
+
+command rm -f -- "$WIDGET_ZPTY_OBSERVATION"
+WIDGET_ZPTY_SCENE_OUTPUT=''
+_widget_zpty_type 'git commit -m "f' &&
+  _widget_zpty_wait_for_observation 'git commit -m "f' &&
+  zpty -wn git_notice_completion_zsh $'\t' &&
+  _widget_zpty_wait_for_observation \
+    'git commit -m "f' \
+    'feat: :sparkles: ' \
+    'fix: :bug: '
+zpty_status=$?
+if (( zpty_status != 0 )); then
+  _widget_zpty_drain_pending
+  print -u2 -r -- "  zpty f output: ${(qqq)WIDGET_ZPTY_SCENE_OUTPUT}"
+fi
+assert_status 0 "$zpty_status" 'zpty f Tab 后可观测真实 ZLE 状态'
+[[ "${(j:|:)WIDGET_ZPTY_CANDIDATES}" == *'feat: :sparkles: '* ]]
+assert_status 0 "$?" 'zpty Tab 输出包含 feat'
+[[ "${(j:|:)WIDGET_ZPTY_CANDIDATES}" == *'fix: :bug: '* ]]
+assert_status 0 "$?" 'zpty Tab 输出包含 fix'
+
+_widget_zpty_reset_line
+command rm -f -- "$WIDGET_ZPTY_OBSERVATION"
+WIDGET_ZPTY_SCENE_OUTPUT=''
+_widget_zpty_type 'git commit -m "fe' &&
+  _widget_zpty_wait_for_observation 'git commit -m "fe' &&
+  zpty -wn git_notice_completion_zsh $'\t' &&
+  _widget_zpty_wait_for_observation 'git commit -m "feat: :sparkles: '
+zpty_status="$?"
+if (( zpty_status != 0 )); then
+  _widget_zpty_drain_pending
+  print -u2 -r -- "  zpty fe output: ${(qqq)WIDGET_ZPTY_SCENE_OUTPUT}"
+fi
+assert_status 0 "$zpty_status" 'zpty fe Tab 已唯一补全'
+[[ "$WIDGET_ZPTY_BUFFER" == 'git commit -m "feat: :sparkles: ' ]]
+assert_status 0 "$?" 'zpty fe Tab 唯一补全 feat'
+
+_widget_zpty_reset_line
+command rm -f -- "$WIDGET_ZPTY_OBSERVATION"
+WIDGET_ZPTY_SCENE_OUTPUT=''
+_widget_zpty_type 'git commit -m "fi' &&
+  _widget_zpty_wait_for_observation 'git commit -m "fi' &&
+  zpty -wn git_notice_completion_zsh $'\t' &&
+  _widget_zpty_wait_for_observation 'git commit -m "fix: :bug: '
+zpty_status="$?"
+if (( zpty_status != 0 )); then
+  _widget_zpty_drain_pending
+  print -u2 -r -- "  zpty fi output: ${(qqq)WIDGET_ZPTY_SCENE_OUTPUT}"
+fi
+assert_status 0 "$zpty_status" 'zpty fi Tab 已唯一补全'
+[[ "$WIDGET_ZPTY_BUFFER" == 'git commit -m "fix: :bug: ' ]]
+assert_status 0 "$?" 'zpty fi Tab 唯一补全 fix'
+
+zpty -d git_notice_completion_zsh
+unfunction _widget_zpty_read_until
+unfunction _widget_zpty_drain
+unfunction _widget_zpty_drain_pending
+unfunction _widget_zpty_type
+unfunction _widget_zpty_wait_for_file
+unfunction _widget_zpty_read_observation
+unfunction _widget_zpty_wait_for_observation
+unfunction _widget_zpty_reset_line
+
 for directory in "${WIDGET_TEMP_DIRS[@]}"; do
   if [[ "$directory" == "${TMPDIR:-/tmp}/git-notice-widget."* ]]; then
     command rm -rf -- "$directory"
