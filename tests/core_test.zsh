@@ -63,6 +63,14 @@ buffer='git commit -m "标题" -m "正文"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '拒绝多个消息参数'
 
+buffer='git commit -- -m "修复"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '忽略 -- 后的 pathspec 消息参数'
+
+buffer='git commit -m "修复""拼接"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝相邻拼接的双引号消息'
+
 _git_notice_candidates 'f'
 assert_equal \
   'feat: :sparkles: |fix: :bug: ' \

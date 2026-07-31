@@ -43,6 +43,9 @@ _git_notice_parse_buffer() {
   local -i index option_index=0 option_count=0
   for (( index = 3; index <= ${#words}; index += 1 )); do
     case "${words[index]}" in
+      (--)
+        break
+        ;;
       (-a|-am|-ma|--all)
         return 1
         ;;
@@ -80,6 +83,8 @@ _git_notice_parse_buffer() {
       break
     fi
   done
+
+  (( closing_index == 0 || closing_index == ${#buffer} )) || [[ "${buffer[closing_index + 1]}" != '"' ]] || return 1
 
   typeset -g GIT_NOTICE_PARSE_BEFORE="${buffer[1,opening_end]}"
   typeset -g GIT_NOTICE_PARSE_MESSAGE
