@@ -239,7 +239,9 @@ _git_notice_init_widgets() {
   autoload -Uz add-zle-hook-widget
 
   zle -A forward-char git-notice-orig-forward-char
-  zle -N forward-char _git_notice_forward_char
+  if (( ! ${+functions[_zsh_autosuggest_fetch_suggestion]} )); then
+    zle -N forward-char _git_notice_forward_char
+  fi
 
   zle -A accept-line git-notice-orig-accept-line
   zle -N accept-line _git_notice_accept_line

@@ -607,13 +607,33 @@ load_order_output="$(
     zle -N forward-char _git_notice_autosuggest_forward
     typeset -g ZSH_AUTOSUGGEST_STRATEGY=history
     source "$GIT_NOTICE_TEST_ROOT/git-notice.plugin.zsh"
-    print -r -- "$GIT_NOTICE_RENDERER|${(j:,:)ZSH_AUTOSUGGEST_STRATEGY}|${widgets[accept-line]}|${widgets[git-notice-orig-accept-line]}|${widgets[git-notice-orig-forward-char]}|$(bindkey "^I")"
+    autosuggest_forward="${widgets[forward-char]}"
+    saved_forward="${widgets[git-notice-orig-forward-char]}"
+    source "$GIT_NOTICE_TEST_ROOT/git-notice.plugin.zsh"
+    hook_matches=("${(M)precmd_functions:#_git_notice_precmd}")
+    print -r -- "$GIT_NOTICE_RENDERER|${(j:,:)ZSH_AUTOSUGGEST_STRATEGY}|$autosuggest_forward|${widgets[accept-line]}|$(bindkey "^I")"
+    print -r -- "$saved_forward=${widgets[git-notice-orig-forward-char]}"
+    print -r -- "${#hook_matches}"
+    unfunction _zsh_autosuggest_fetch_suggestion
+    _git_notice_configure_renderer
+    print -r -- "$GIT_NOTICE_RENDERER|${widgets[forward-char]}|${widgets[git-notice-orig-forward-char]}"
   ' 2>&1
 )"
+typeset -a LOAD_ORDER_LINES
+LOAD_ORDER_LINES=("${(@f)load_order_output}")
 assert_equal \
-  'zsh-autosuggestions|git_notice,history|user:_git_notice_accept_line|user:_git_notice_autosuggest_accept|user:_git_notice_autosuggest_forward|"^I" git-notice-tab' \
-  "$load_order_output" \
-  'autosuggestions 先加载时保留原 Widget 并由 git-notice 接管 Tab 和回车'
+  'zsh-autosuggestions|git_notice,history|user:_git_notice_autosuggest_forward|user:_git_notice_accept_line|"^I" git-notice-tab' \
+  "${LOAD_ORDER_LINES[1]-}" \
+  'autosuggestions 先加载时保留其 forward-char 并由 git-notice 接管 Tab 和回车'
+assert_equal \
+  'user:_git_notice_autosuggest_forward=user:_git_notice_autosuggest_forward' \
+  "${LOAD_ORDER_LINES[2]-}" \
+  '重复 source 不覆盖首次保存的 forward-char Widget'
+assert_equal 1 "${LOAD_ORDER_LINES[3]-}" '重复 source 只注册一次 precmd hook'
+assert_equal \
+  'standalone|user:_git_notice_forward_char|user:_git_notice_autosuggest_forward' \
+  "${LOAD_ORDER_LINES[4]-}" \
+  '切回 standalone 安装 git-notice forward-char 且保留首次原 Widget'
 
 load_order_output="$(
   GIT_NOTICE_TEST_ROOT="$TEST_ROOT" /bin/zsh -dfic '
