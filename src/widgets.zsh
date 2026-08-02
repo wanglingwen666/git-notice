@@ -95,6 +95,12 @@ typeset -g GIT_NOTICE_HIGHLIGHT_STYLE="${GIT_NOTICE_HIGHLIGHT_STYLE:-fg=8}"
 typeset -ga GIT_NOTICE_COMPLETION_CANDIDATES
 GIT_NOTICE_COMPLETION_CANDIDATES=()
 
+_git_notice_reset_suggestion_cache() {
+  GIT_NOTICE_LAST_BUFFER=''
+  GIT_NOTICE_LAST_CURSOR=-1
+  GIT_NOTICE_LAST_FULL_SUGGESTION=''
+}
+
 _git_notice_clear_display() {
   POSTDISPLAY=''
   GIT_NOTICE_ACTIVE_SUGGESTION=''
@@ -200,9 +206,7 @@ _git_notice_accept_line() {
     (rewritten)
       BUFFER="$REPLY"
       CURSOR="${#BUFFER}"
-      GIT_NOTICE_LAST_BUFFER=''
-      GIT_NOTICE_LAST_CURSOR=-1
-      GIT_NOTICE_LAST_FULL_SUGGESTION=''
+      _git_notice_reset_suggestion_cache
       _git_notice_clear_display
       zle redisplay
       ;;
@@ -224,9 +228,7 @@ _git_notice_accept_line() {
 }
 
 _git_notice_line_init() {
-  GIT_NOTICE_LAST_BUFFER=''
-  GIT_NOTICE_LAST_CURSOR=-1
-  GIT_NOTICE_LAST_FULL_SUGGESTION=''
+  _git_notice_reset_suggestion_cache
   GIT_NOTICE_ACTIVE_SUGGESTION=''
 }
 
@@ -255,4 +257,76 @@ _git_notice_init_widgets() {
   add-zle-hook-widget line-init _git_notice_line_init
 
   GIT_NOTICE_WIDGETS_INITIALIZED=1
+}
+
+git-notice-disable() {
+  emulate -L zsh
+
+  GIT_NOTICE_ENABLED=0
+  _git_notice_reset_suggestion_cache
+  _git_notice_clear_display
+
+  if (( ${+functions[_zsh_autosuggest_fetch_suggestion]} )) \
+    && (( ${+widgets[autosuggest-fetch]} )); then
+    zle autosuggest-fetch 2>/dev/null || true
+  fi
+  if [[ -o interactive ]]; then
+    zle redisplay 2>/dev/null || true
+  fi
+}
+
+git-notice-enable() {
+  GIT_NOTICE_ENABLED=1
+  _git_notice_reset_suggestion_cache
+}
+
+_zsh_autosuggest_strategy_git_notice() {
+  emulate -L zsh
+
+  local buffer="$1"
+  typeset -g suggestion=''
+  (( GIT_NOTICE_ENABLED )) || return 0
+
+  _git_notice_suggestion_for_buffer "$buffer" "${#buffer}"
+  suggestion="$REPLY"
+}
+
+_git_notice_configure_renderer() {
+  emulate -L zsh
+
+  if (( ${+functions[_zsh_autosuggest_fetch_suggestion]} )); then
+    GIT_NOTICE_RENDERER=zsh-autosuggestions
+    local -a existing_strategies
+    if (( ${+ZSH_AUTOSUGGEST_STRATEGY} )); then
+      if [[ "${(t)ZSH_AUTOSUGGEST_STRATEGY}" == *array* ]]; then
+        existing_strategies=("${ZSH_AUTOSUGGEST_STRATEGY[@]}")
+      else
+        existing_strategies=("$ZSH_AUTOSUGGEST_STRATEGY")
+      fi
+    else
+      existing_strategies=(history)
+    fi
+    typeset -ga ZSH_AUTOSUGGEST_STRATEGY
+    ZSH_AUTOSUGGEST_STRATEGY=(
+      git_notice
+      "${(@)existing_strategies:#git_notice}"
+    )
+    if [[ -n "$GIT_NOTICE_ACTIVE_SUGGESTION" ]]; then
+      _git_notice_clear_display
+    fi
+  else
+    GIT_NOTICE_RENDERER=standalone
+  fi
+
+  if [[ -o interactive ]] && (( GIT_NOTICE_WIDGETS_INITIALIZED )); then
+    if [[ "$GIT_NOTICE_RENDERER" == standalone ]]; then
+      zle -N forward-char _git_notice_forward_char
+    fi
+    zle -N accept-line _git_notice_accept_line
+    bindkey '^I' git-notice-tab
+  fi
+}
+
+_git_notice_precmd() {
+  _git_notice_configure_renderer
 }

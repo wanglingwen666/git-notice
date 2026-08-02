@@ -500,6 +500,143 @@ unfunction _widget_zpty_read_observation
 unfunction _widget_zpty_wait_for_observation
 unfunction _widget_zpty_reset_line
 
+GIT_NOTICE_ENABLED=1
+GIT_NOTICE_LAST_BUFFER='git commit -m "'
+GIT_NOTICE_LAST_CURSOR=15
+GIT_NOTICE_LAST_FULL_SUGGESTION='git commit -m "fix: :bug: '
+GIT_NOTICE_ACTIVE_SUGGESTION='fix: :bug: '
+POSTDISPLAY='fix: :bug: '
+BUFFER='git commit -m "draft'
+git-notice-disable
+assert_equal 0 "$GIT_NOTICE_ENABLED" 'disable 关闭当前会话功能'
+assert_equal '' "$GIT_NOTICE_LAST_BUFFER" 'disable 清理 BUFFER 建议缓存'
+assert_equal -1 "$GIT_NOTICE_LAST_CURSOR" 'disable 清理 CURSOR 建议缓存'
+assert_equal '' "$GIT_NOTICE_LAST_FULL_SUGGESTION" 'disable 清理完整建议缓存'
+assert_equal '' "$GIT_NOTICE_ACTIVE_SUGGESTION" 'disable 清理活动建议'
+assert_equal '' "$POSTDISPLAY" 'disable 清理 POSTDISPLAY'
+assert_equal 'git commit -m "draft' "$BUFFER" 'disable 不清空当前 BUFFER'
+
+git-notice-enable
+assert_equal 1 "$GIT_NOTICE_ENABLED" 'enable 恢复当前会话功能'
+
+_zsh_autosuggest_fetch_suggestion() {
+  return 0
+}
+
+_zsh_autosuggest_fetch() {
+  return 0
+}
+zle -N autosuggest-fetch _zsh_autosuggest_fetch
+
+typeset -g ZSH_AUTOSUGGEST_STRATEGY=history
+_git_notice_configure_renderer
+assert_equal \
+  'git_notice|history' \
+  "${(j:|:)ZSH_AUTOSUGGEST_STRATEGY}" \
+  '保留标量 history strategy'
+
+unset ZSH_AUTOSUGGEST_STRATEGY
+typeset -ga ZSH_AUTOSUGGEST_STRATEGY
+ZSH_AUTOSUGGEST_STRATEGY=(history completion)
+_git_notice_configure_renderer
+assert_equal zsh-autosuggestions "$GIT_NOTICE_RENDERER" '检测 zsh-autosuggestions'
+assert_equal \
+  'git_notice|history|completion' \
+  "${(j:|:)ZSH_AUTOSUGGEST_STRATEGY}" \
+  'git_notice strategy 位于首位'
+
+_git_notice_configure_renderer
+assert_equal \
+  'git_notice|history|completion' \
+  "${(j:|:)ZSH_AUTOSUGGEST_STRATEGY}" \
+  '重复配置不追加 strategy'
+
+TEST_ZLE_CALLS=()
+zle() {
+  TEST_ZLE_CALLS+=("$*")
+}
+GIT_NOTICE_ENABLED=1
+git-notice-disable
+assert_equal autosuggest-fetch "${TEST_ZLE_CALLS[1]}" 'disable 通知 autosuggestions 刷新建议'
+unfunction zle
+
+BUFFER='git commit -m "'
+CURSOR="${#BUFFER}"
+POSTDISPLAY='fix: :bug: '
+GIT_NOTICE_ACTIVE_SUGGESTION='fix: :bug: '
+TEST_ZLE_CALLS=()
+zle() {
+  TEST_ZLE_CALLS+=("$*")
+}
+_git_notice_line_pre_redraw
+assert_equal '' "$POSTDISPLAY" 'autosuggestions 模式停用独立灰字'
+_git_notice_forward_char
+assert_equal \
+  'git-notice-orig-forward-char' \
+  "${TEST_ZLE_CALLS[-1]}" \
+  'autosuggestions 模式停用独立右键接受'
+unfunction zle
+
+cd "$widget_repo"
+_git_notice_reset_cache
+GIT_NOTICE_ENABLED=1
+_zsh_autosuggest_strategy_git_notice 'git commit -m "'
+assert_equal \
+  'git commit -m "fix: :bug: ' \
+  "$suggestion" \
+  'autosuggestions strategy 返回完整前缀建议'
+
+GIT_NOTICE_ENABLED=0
+_zsh_autosuggest_strategy_git_notice 'git commit -m "'
+assert_equal '' "$suggestion" '禁用后 strategy 返回空建议'
+cd "$widget_original_directory"
+
+unfunction _zsh_autosuggest_fetch_suggestion
+unfunction _zsh_autosuggest_fetch
+unset ZSH_AUTOSUGGEST_STRATEGY
+GIT_NOTICE_RENDERER=zsh-autosuggestions
+_git_notice_configure_renderer
+assert_equal standalone "$GIT_NOTICE_RENDERER" '移除 autosuggestions 后恢复独立渲染'
+
+load_order_output="$(
+  GIT_NOTICE_TEST_ROOT="$TEST_ROOT" /bin/zsh -dfic '
+    _zsh_autosuggest_fetch_suggestion() { return 0; }
+    _git_notice_autosuggest_accept() { return 0; }
+    _git_notice_autosuggest_forward() { return 0; }
+    zle -N accept-line _git_notice_autosuggest_accept
+    zle -N forward-char _git_notice_autosuggest_forward
+    typeset -g ZSH_AUTOSUGGEST_STRATEGY=history
+    source "$GIT_NOTICE_TEST_ROOT/git-notice.plugin.zsh"
+    print -r -- "$GIT_NOTICE_RENDERER|${(j:,:)ZSH_AUTOSUGGEST_STRATEGY}|${widgets[accept-line]}|${widgets[git-notice-orig-accept-line]}|${widgets[git-notice-orig-forward-char]}|$(bindkey "^I")"
+  ' 2>&1
+)"
+assert_equal \
+  'zsh-autosuggestions|git_notice,history|user:_git_notice_accept_line|user:_git_notice_autosuggest_accept|user:_git_notice_autosuggest_forward|"^I" git-notice-tab' \
+  "$load_order_output" \
+  'autosuggestions 先加载时保留原 Widget 并由 git-notice 接管 Tab 和回车'
+
+load_order_output="$(
+  GIT_NOTICE_TEST_ROOT="$TEST_ROOT" /bin/zsh -dfic '
+    source "$GIT_NOTICE_TEST_ROOT/git-notice.plugin.zsh"
+    saved_forward="${widgets[git-notice-orig-forward-char]}"
+    saved_accept="${widgets[git-notice-orig-accept-line]}"
+    saved_tab="${widgets[git-notice-orig-tab]}"
+    _zsh_autosuggest_fetch_suggestion() { return 0; }
+    _git_notice_autosuggest_accept() { return 0; }
+    _git_notice_autosuggest_forward() { return 0; }
+    zle -N accept-line _git_notice_autosuggest_accept
+    zle -N forward-char _git_notice_autosuggest_forward
+    bindkey "^I" expand-or-complete
+    typeset -g ZSH_AUTOSUGGEST_STRATEGY=history
+    _git_notice_precmd
+    print -r -- "$GIT_NOTICE_RENDERER|${(j:,:)ZSH_AUTOSUGGEST_STRATEGY}|${widgets[accept-line]}|${widgets[forward-char]}|$(bindkey "^I")|$saved_forward=${widgets[git-notice-orig-forward-char]}|$saved_accept=${widgets[git-notice-orig-accept-line]}|$saved_tab=${widgets[git-notice-orig-tab]}"
+  ' 2>&1
+)"
+assert_equal \
+  'zsh-autosuggestions|git_notice,history|user:_git_notice_accept_line|user:_git_notice_autosuggest_forward|"^I" git-notice-tab|builtin=builtin|builtin=builtin|builtin=builtin' \
+  "$load_order_output" \
+  'git-notice 先加载时 precmd 切换 renderer 且不覆盖首次保存 Widget'
+
 for directory in "${WIDGET_TEMP_DIRS[@]}"; do
   if [[ "$directory" == "${TMPDIR:-/tmp}/git-notice-widget."* ]]; then
     command rm -rf -- "$directory"
