@@ -302,6 +302,8 @@ WIDGET_ZPTY_READY="$widget_repo/.git-notice-zle-ready"
 WIDGET_ZPTY_SETUP="$widget_repo/.git-notice-zle-setup.zsh"
 WIDGET_ZPTY_ZDOTDIR="$widget_repo/.git-notice-zdotdir"
 WIDGET_ZPTY_HOOK_STATUS="$widget_repo/.git-notice-zle-hook-status"
+WIDGET_ZPTY_RELOAD_STATUS="$widget_repo/.git-notice-zle-reload-status"
+WIDGET_ZPTY_ORIGINAL_TAB="$widget_repo/.git-notice-zle-original-tab"
 WIDGET_ZPTY_PROMPT="GIT_NOTICE_READY_${$}_${RANDOM}"
 command mkdir -p "$WIDGET_ZPTY_ZDOTDIR"
 {
@@ -317,6 +319,42 @@ command mkdir -p "$WIDGET_ZPTY_ZDOTDIR"
   print -r -- '}'
   print -r -- 'autoload -Uz add-zle-hook-widget'
   print -r -- 'add-zle-hook-widget line-pre-redraw _git_notice_test_observe'
+  print -r -- 'typeset -a reload_pre_before reload_line_init_before'
+  print -r -- 'zstyle -a zle-line-pre-redraw widgets reload_pre_before'
+  print -r -- 'zstyle -a zle-line-init widgets reload_line_init_before'
+  print -r -- 'reload_initialized_before="$GIT_NOTICE_WIDGETS_INITIALIZED"'
+  print -r -- 'reload_tab_before="$(bindkey "^I")"'
+  print -r -- 'reload_forward_before="${widgets[git-notice-orig-forward-char]-}"'
+  print -r -- 'reload_accept_before="${widgets[git-notice-orig-accept-line]-}"'
+  print -r -- 'reload_orig_tab_before="${widgets[git-notice-orig-tab]-}"'
+  print -r -- "source ${(q)TEST_ROOT}/git-notice.plugin.zsh"
+  print -r -- 'reload_status=$?'
+  print -r -- 'typeset -a reload_pre_after reload_line_init_after'
+  print -r -- 'zstyle -a zle-line-pre-redraw widgets reload_pre_after'
+  print -r -- 'zstyle -a zle-line-init widgets reload_line_init_after'
+  print -r -- 'reload_initialized_after="$GIT_NOTICE_WIDGETS_INITIALIZED"'
+  print -r -- 'reload_tab_after="$(bindkey "^I")"'
+  print -r -- 'reload_forward_after="${widgets[git-notice-orig-forward-char]-}"'
+  print -r -- 'reload_accept_after="${widgets[git-notice-orig-accept-line]-}"'
+  print -r -- 'reload_orig_tab_after="${widgets[git-notice-orig-tab]-}"'
+  print -r -- '{'
+  print -r -- '  print -r -- git-notice-zle-reload-v1'
+  print -r -- '  print -r -- "$reload_status"'
+  print -r -- '  print -r -- "$reload_initialized_before"'
+  print -r -- '  print -r -- "$reload_initialized_after"'
+  print -r -- '  print -r -- "$reload_tab_before"'
+  print -r -- '  print -r -- "$reload_tab_after"'
+  print -r -- '  print -r -- "$reload_forward_before"'
+  print -r -- '  print -r -- "$reload_forward_after"'
+  print -r -- '  print -r -- "$reload_accept_before"'
+  print -r -- '  print -r -- "$reload_accept_after"'
+  print -r -- '  print -r -- "$reload_orig_tab_before"'
+  print -r -- '  print -r -- "$reload_orig_tab_after"'
+  print -r -- '  print -r -- "${(j:|:)reload_pre_before}"'
+  print -r -- '  print -r -- "${(j:|:)reload_pre_after}"'
+  print -r -- '  print -r -- "${(j:|:)reload_line_init_before}"'
+  print -r -- '  print -r -- "${(j:|:)reload_line_init_after}"'
+  print -r -- "} >| ${(q)WIDGET_ZPTY_RELOAD_STATUS}"
   print -r -- "zstyle -L zle-line-pre-redraw widgets >| ${(q)WIDGET_ZPTY_HOOK_STATUS}"
   print -r -- "PS1=${(q)WIDGET_ZPTY_PROMPT}"
   print -r -- ": >| ${(q)WIDGET_ZPTY_READY}"
@@ -324,6 +362,11 @@ command mkdir -p "$WIDGET_ZPTY_ZDOTDIR"
 
 {
   print -r -- "cd -- ${(q)widget_repo}"
+  print -r -- '_git_notice_test_original_tab() {'
+  print -r -- "  : >| ${(q)WIDGET_ZPTY_ORIGINAL_TAB}"
+  print -r -- '}'
+  print -r -- 'zle -N git-notice-test-original-tab _git_notice_test_original_tab'
+  print -r -- "bindkey '^I' git-notice-test-original-tab"
   print -r -- "source ${(q)TEST_ROOT}/git-notice.plugin.zsh"
   print -r -- "source ${(q)WIDGET_ZPTY_SETUP}"
 } > "$WIDGET_ZPTY_ZDOTDIR/.zshrc"
@@ -347,6 +390,53 @@ else
   fi
 fi
 assert_status 0 "$zpty_status" 'zpty 初始化完成'
+
+typeset -a WIDGET_ZPTY_RELOAD_LINES
+WIDGET_ZPTY_RELOAD_LINES=("${(@f)$(<"$WIDGET_ZPTY_RELOAD_STATUS")}")
+assert_equal \
+  git-notice-zle-reload-v1 \
+  "${WIDGET_ZPTY_RELOAD_LINES[1]-}" \
+  '重复 source 生成完整状态快照'
+assert_equal 0 "${WIDGET_ZPTY_RELOAD_LINES[2]-}" '重复 source 插件不报错'
+assert_equal 1 "${WIDGET_ZPTY_RELOAD_LINES[3]-}" '首次加载已完成 Widget 初始化'
+assert_equal \
+  "${WIDGET_ZPTY_RELOAD_LINES[3]-}" \
+  "${WIDGET_ZPTY_RELOAD_LINES[4]-}" \
+  '重复 source 保留初始化标记'
+assert_equal \
+  "${WIDGET_ZPTY_RELOAD_LINES[5]-}" \
+  "${WIDGET_ZPTY_RELOAD_LINES[6]-}" \
+  '重复 source 保持 Tab 绑定'
+assert_equal \
+  "${WIDGET_ZPTY_RELOAD_LINES[7]-}" \
+  "${WIDGET_ZPTY_RELOAD_LINES[8]-}" \
+  '重复 source 保持原 forward-char Widget'
+assert_equal \
+  "${WIDGET_ZPTY_RELOAD_LINES[9]-}" \
+  "${WIDGET_ZPTY_RELOAD_LINES[10]-}" \
+  '重复 source 保持原 accept-line Widget'
+assert_equal \
+  "${WIDGET_ZPTY_RELOAD_LINES[11]-}" \
+  "${WIDGET_ZPTY_RELOAD_LINES[12]-}" \
+  '重复 source 保持原 Tab Widget'
+assert_equal \
+  "${WIDGET_ZPTY_RELOAD_LINES[13]-}" \
+  "${WIDGET_ZPTY_RELOAD_LINES[14]-}" \
+  '重复 source 保持 line-pre-redraw hooks'
+assert_equal \
+  "${WIDGET_ZPTY_RELOAD_LINES[15]-}" \
+  "${WIDGET_ZPTY_RELOAD_LINES[16]-}" \
+  '重复 source 保持 line-init hooks'
+
+command rm -f -- "$WIDGET_ZPTY_OBSERVATION" "$WIDGET_ZPTY_ORIGINAL_TAB"
+WIDGET_ZPTY_SCENE_OUTPUT=''
+_widget_zpty_type 'echo hello' &&
+  _widget_zpty_wait_for_observation 'echo hello' &&
+  zpty -wn git_notice_completion_zsh $'\t' &&
+  _widget_zpty_wait_for_file "$WIDGET_ZPTY_ORIGINAL_TAB"
+zpty_status="$?"
+assert_status 0 "$zpty_status" '重复 source 后非目标 Tab 委托首次保存 Widget'
+_widget_zpty_reset_line
 
 command rm -f -- "$WIDGET_ZPTY_OBSERVATION"
 WIDGET_ZPTY_SCENE_OUTPUT=''

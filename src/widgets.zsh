@@ -83,7 +83,9 @@ _git_notice_rewrite_command() {
 }
 
 typeset -gi GIT_NOTICE_ENABLED=1
-typeset -gi GIT_NOTICE_WIDGETS_INITIALIZED=0
+if (( ! ${+GIT_NOTICE_WIDGETS_INITIALIZED} )); then
+  typeset -gi GIT_NOTICE_WIDGETS_INITIALIZED=0
+fi
 typeset -g GIT_NOTICE_RENDERER=standalone
 typeset -g GIT_NOTICE_ACTIVE_SUGGESTION=''
 typeset -g GIT_NOTICE_LAST_BUFFER=''
