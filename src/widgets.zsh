@@ -136,7 +136,7 @@ _git_notice_line_pre_redraw() {
   fi
 }
 
-_git_notice_forward_char() {
+_git_notice_accept_active_suggestion() {
   emulate -L zsh
 
   if (( GIT_NOTICE_ENABLED )) \
@@ -150,7 +150,23 @@ _git_notice_forward_char() {
     return 0
   fi
 
+  return 1
+}
+
+_git_notice_forward_char() {
+  emulate -L zsh
+
+  _git_notice_accept_active_suggestion && return 0
+
   zle git-notice-orig-forward-char
+}
+
+_git_notice_vi_forward_char() {
+  emulate -L zsh
+
+  _git_notice_accept_active_suggestion && return 0
+
+  zle git-notice-orig-vi-forward-char
 }
 
 _git_notice_tab_applicable() {
@@ -239,8 +255,10 @@ _git_notice_init_widgets() {
   autoload -Uz add-zle-hook-widget
 
   zle -A forward-char git-notice-orig-forward-char
+  zle -A vi-forward-char git-notice-orig-vi-forward-char
   if (( ! ${+functions[_zsh_autosuggest_fetch_suggestion]} )); then
     zle -N forward-char _git_notice_forward_char
+    zle -N vi-forward-char _git_notice_vi_forward_char
   fi
 
   zle -A accept-line git-notice-orig-accept-line
@@ -323,6 +341,7 @@ _git_notice_configure_renderer() {
   if [[ -o interactive ]] && (( GIT_NOTICE_WIDGETS_INITIALIZED )); then
     if [[ "$GIT_NOTICE_RENDERER" == standalone ]]; then
       zle -N forward-char _git_notice_forward_char
+      zle -N vi-forward-char _git_notice_vi_forward_char
     fi
     zle -N accept-line _git_notice_accept_line
     bindkey '^I' git-notice-tab

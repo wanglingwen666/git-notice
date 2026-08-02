@@ -29,8 +29,18 @@ assert_status() {
   assert_equal "$expected" "$actual" "$label"
 }
 
-for test_file in "${0:A:h}"/*_test.zsh(N); do
-  source "$test_file"
+typeset -a test_files
+test_files=("${0:A:h}"/*_test.zsh(N))
+if (( ${#test_files} == 0 )); then
+  print -u2 -r -- 'no test files found'
+  exit 1
+fi
+
+for test_file in "${test_files[@]}"; do
+  if ! source "$test_file"; then
+    print -u2 -r -- "test file failed to load: ${test_file}"
+    (( TEST_FAILURES += 1 ))
+  fi
 done
 
 print -r -- "1..${TEST_ASSERTIONS}"

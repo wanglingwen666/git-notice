@@ -140,6 +140,14 @@ assert_equal \
   '非建议场景委托原始 forward-char'
 
 TEST_ZLE_CALLS=()
+GIT_NOTICE_ACTIVE_SUGGESTION=''
+_git_notice_vi_forward_char
+assert_equal \
+  'git-notice-orig-vi-forward-char' \
+  "${TEST_ZLE_CALLS[-1]}" \
+  'vi 非建议场景委托原始 vi-forward-char'
+
+TEST_ZLE_CALLS=()
 BUFFER='git commit -m "修复登录状态"'
 CURSOR="${#BUFFER}"
 cd "$widget_repo"
@@ -193,21 +201,6 @@ unfunction zle
 
 zmodload zsh/zpty
 zmodload zsh/zselect
-
-_widget_zpty_read_until() {
-  emulate -L zsh
-
-  local needle="$1" chunk
-  local -i attempt
-  typeset -g WIDGET_ZPTY_OUTPUT=''
-  for (( attempt = 1; attempt <= 50; attempt += 1 )); do
-    zselect -t 10 -r "$WIDGET_ZPTY_FD" || continue
-    zpty -r -t git_notice_completion_zsh chunk || continue
-    WIDGET_ZPTY_OUTPUT+="$chunk"
-    [[ "$WIDGET_ZPTY_OUTPUT" == *"$needle"* ]] && return 0
-  done
-  return 1
-}
 
 _widget_zpty_drain() {
   emulate -L zsh
@@ -266,8 +259,12 @@ _widget_zpty_read_observation() {
   lines=("${(@f)$(<"$WIDGET_ZPTY_OBSERVATION")}")
   [[ "${lines[1]-}" == git-notice-zle-observation-v1 ]] || return 1
   typeset -g WIDGET_ZPTY_BUFFER="${lines[2]-}"
+  typeset -g WIDGET_ZPTY_POSTDISPLAY="${lines[3]-}"
+  typeset -g WIDGET_ZPTY_REWRITE_STATUS="${lines[4]-}"
+  typeset -g WIDGET_ZPTY_KEYMAP="${lines[5]-}"
+  typeset -g WIDGET_ZPTY_RIGHT_WIDGET="${lines[6]-}"
   typeset -ga WIDGET_ZPTY_CANDIDATES
-  WIDGET_ZPTY_CANDIDATES=("${lines[@]:2}")
+  WIDGET_ZPTY_CANDIDATES=("${lines[@]:6}")
 }
 
 _widget_zpty_wait_for_observation() {
@@ -293,6 +290,54 @@ _widget_zpty_wait_for_observation() {
   return 1
 }
 
+_widget_zpty_wait_for_state() {
+  emulate -L zsh
+
+  local expected_buffer="$1"
+  local expected_postdisplay="$2"
+  local expected_status="$3"
+  local expected_right_widget="$4"
+  local -i required_stable="${5:-1}" stable=0 attempt
+  for (( attempt = 1; attempt <= 200; attempt += 1 )); do
+    _widget_zpty_drain_pending
+    if _widget_zpty_read_observation \
+      && [[ "$WIDGET_ZPTY_BUFFER" == "$expected_buffer" ]] \
+      && [[ "$expected_postdisplay" == __any__ || "$WIDGET_ZPTY_POSTDISPLAY" == "$expected_postdisplay" ]] \
+      && [[ "$expected_status" == __any__ || "$WIDGET_ZPTY_REWRITE_STATUS" == "$expected_status" ]] \
+      && [[ "$expected_right_widget" == __any__ || "$WIDGET_ZPTY_RIGHT_WIDGET" == "$expected_right_widget" ]]; then
+      (( stable += 1 ))
+      (( stable >= required_stable )) && return 0
+    else
+      stable=0
+    fi
+    command sleep 0.05
+  done
+  return 1
+}
+
+_widget_zpty_wait_for_commit() {
+  emulate -L zsh
+
+  local expected_subject="$1" head subject
+  local -i attempt
+  typeset -g WIDGET_ZPTY_HEAD=''
+  typeset -g WIDGET_ZPTY_SUBJECT=''
+  for (( attempt = 1; attempt <= 200; attempt += 1 )); do
+    _widget_zpty_drain_pending
+    head="$(command git -C "$widget_repo" rev-parse --verify HEAD 2>/dev/null)" || head=''
+    if [[ -n "$head" ]]; then
+      subject="$(command git -C "$widget_repo" log -1 --pretty=%s 2>/dev/null)" || subject=''
+      if [[ "$subject" == "$expected_subject" ]]; then
+        WIDGET_ZPTY_HEAD="$head"
+        WIDGET_ZPTY_SUBJECT="$subject"
+        return 0
+      fi
+    fi
+    command sleep 0.05
+  done
+  return 1
+}
+
 _widget_zpty_reset_line() {
   zpty -wn git_notice_completion_zsh $'\x03'
 }
@@ -310,9 +355,14 @@ command mkdir -p "$WIDGET_ZPTY_ZDOTDIR"
   print -r -- '_git_notice_test_observe() {'
   print -r -- "  local observation=${(q)WIDGET_ZPTY_OBSERVATION}"
   print -r -- '  local temporary="${observation}.tmp"'
+  print -r -- '  local right_binding="$(bindkey -M main "^[[C")"'
   print -r -- '  {'
   print -r -- '    print -r -- git-notice-zle-observation-v1'
   print -r -- '    print -r -- "$BUFFER"'
+  print -r -- '    print -r -- "$POSTDISPLAY"'
+  print -r -- '    print -r -- "$GIT_NOTICE_REWRITE_STATUS"'
+  print -r -- '    print -r -- "$KEYMAP"'
+  print -r -- '    print -r -- "${right_binding##* }"'
   print -r -- '    print -rl -- "${GIT_NOTICE_COMPLETION_CANDIDATES[@]}"'
   print -r -- '  } >| "$temporary"'
   print -r -- '  command mv -f -- "$temporary" "$observation"'
@@ -325,6 +375,7 @@ command mkdir -p "$WIDGET_ZPTY_ZDOTDIR"
   print -r -- 'reload_initialized_before="$GIT_NOTICE_WIDGETS_INITIALIZED"'
   print -r -- 'reload_tab_before="$(bindkey "^I")"'
   print -r -- 'reload_forward_before="${widgets[git-notice-orig-forward-char]-}"'
+  print -r -- 'reload_vi_forward_before="${widgets[git-notice-orig-vi-forward-char]-}"'
   print -r -- 'reload_accept_before="${widgets[git-notice-orig-accept-line]-}"'
   print -r -- 'reload_orig_tab_before="${widgets[git-notice-orig-tab]-}"'
   print -r -- "source ${(q)TEST_ROOT}/git-notice.plugin.zsh"
@@ -335,6 +386,7 @@ command mkdir -p "$WIDGET_ZPTY_ZDOTDIR"
   print -r -- 'reload_initialized_after="$GIT_NOTICE_WIDGETS_INITIALIZED"'
   print -r -- 'reload_tab_after="$(bindkey "^I")"'
   print -r -- 'reload_forward_after="${widgets[git-notice-orig-forward-char]-}"'
+  print -r -- 'reload_vi_forward_after="${widgets[git-notice-orig-vi-forward-char]-}"'
   print -r -- 'reload_accept_after="${widgets[git-notice-orig-accept-line]-}"'
   print -r -- 'reload_orig_tab_after="${widgets[git-notice-orig-tab]-}"'
   print -r -- '{'
@@ -346,6 +398,8 @@ command mkdir -p "$WIDGET_ZPTY_ZDOTDIR"
   print -r -- '  print -r -- "$reload_tab_after"'
   print -r -- '  print -r -- "$reload_forward_before"'
   print -r -- '  print -r -- "$reload_forward_after"'
+  print -r -- '  print -r -- "$reload_vi_forward_before"'
+  print -r -- '  print -r -- "$reload_vi_forward_after"'
   print -r -- '  print -r -- "$reload_accept_before"'
   print -r -- '  print -r -- "$reload_accept_after"'
   print -r -- '  print -r -- "$reload_orig_tab_before"'
@@ -375,15 +429,10 @@ zpty -e git_notice_completion_zsh \
   "ZDOTDIR=${(q)WIDGET_ZPTY_ZDOTDIR}" \
   /bin/zsh -d -i
 WIDGET_ZPTY_FD="$REPLY"
-_widget_zpty_wait_for_file "$WIDGET_ZPTY_READY" &&
-  _widget_zpty_read_until "$WIDGET_ZPTY_PROMPT"
+_widget_zpty_wait_for_file "$WIDGET_ZPTY_READY"
 zpty_status=$?
-if (( zpty_status == 0 )); then
-  _widget_zpty_drain
-else
-  zpty_startup_output="$WIDGET_ZPTY_OUTPUT"
-  _widget_zpty_drain
-  WIDGET_ZPTY_OUTPUT="$zpty_startup_output$WIDGET_ZPTY_OUTPUT"
+_widget_zpty_drain
+if (( zpty_status != 0 )); then
   print -u2 -r -- "  zpty startup output: ${(qqq)WIDGET_ZPTY_OUTPUT}"
   if [[ -f "$WIDGET_ZPTY_HOOK_STATUS" ]]; then
     print -u2 -r -- "  zpty hook status: $(<"$WIDGET_ZPTY_HOOK_STATUS")"
@@ -392,7 +441,7 @@ fi
 assert_status 0 "$zpty_status" 'zpty 初始化完成'
 
 typeset -a WIDGET_ZPTY_RELOAD_LINES
-WIDGET_ZPTY_RELOAD_LINES=("${(@f)$(<"$WIDGET_ZPTY_RELOAD_STATUS")}")
+WIDGET_ZPTY_RELOAD_LINES=("${(@f)$(command cat -- "$WIDGET_ZPTY_RELOAD_STATUS")}")
 assert_equal \
   git-notice-zle-reload-v1 \
   "${WIDGET_ZPTY_RELOAD_LINES[1]-}" \
@@ -414,19 +463,38 @@ assert_equal \
 assert_equal \
   "${WIDGET_ZPTY_RELOAD_LINES[9]-}" \
   "${WIDGET_ZPTY_RELOAD_LINES[10]-}" \
-  '重复 source 保持原 accept-line Widget'
+  '重复 source 保持原 vi-forward-char Widget'
+assert_equal builtin "${WIDGET_ZPTY_RELOAD_LINES[9]-}" '首次保存 vi-forward-char Widget'
 assert_equal \
   "${WIDGET_ZPTY_RELOAD_LINES[11]-}" \
   "${WIDGET_ZPTY_RELOAD_LINES[12]-}" \
-  '重复 source 保持原 Tab Widget'
+  '重复 source 保持原 accept-line Widget'
 assert_equal \
   "${WIDGET_ZPTY_RELOAD_LINES[13]-}" \
   "${WIDGET_ZPTY_RELOAD_LINES[14]-}" \
-  '重复 source 保持 line-pre-redraw hooks'
+  '重复 source 保持原 Tab Widget'
 assert_equal \
   "${WIDGET_ZPTY_RELOAD_LINES[15]-}" \
   "${WIDGET_ZPTY_RELOAD_LINES[16]-}" \
+  '重复 source 保持 line-pre-redraw hooks'
+assert_equal \
+  "${WIDGET_ZPTY_RELOAD_LINES[17]-}" \
+  "${WIDGET_ZPTY_RELOAD_LINES[18]-}" \
   '重复 source 保持 line-init hooks'
+
+command rm -f -- "$WIDGET_ZPTY_OBSERVATION"
+WIDGET_ZPTY_SCENE_OUTPUT=''
+_widget_zpty_type 'git commit -m "' &&
+  _widget_zpty_wait_for_state 'git commit -m "' 'fix: :bug: ' __any__ __any__ &&
+  zpty -wn git_notice_completion_zsh $'\e[C' &&
+  _widget_zpty_wait_for_state 'git commit -m "fix: :bug: ' '' __any__ __any__
+zpty_status=$?
+if (( zpty_status != 0 )); then
+  _widget_zpty_drain_pending
+  print -u2 -r -- "  zpty emacs right output: ${(qqq)WIDGET_ZPTY_SCENE_OUTPUT}"
+fi
+assert_status 0 "$zpty_status" 'standalone 灰字由真实 emacs 右方向键接受'
+_widget_zpty_reset_line
 
 command rm -f -- "$WIDGET_ZPTY_OBSERVATION" "$WIDGET_ZPTY_ORIGINAL_TAB"
 WIDGET_ZPTY_SCENE_OUTPUT=''
@@ -490,15 +558,82 @@ assert_status 0 "$zpty_status" 'zpty fi Tab 已唯一补全'
 [[ "$WIDGET_ZPTY_BUFFER" == 'git commit -m "fix: :bug: ' ]]
 assert_status 0 "$?" 'zpty fi Tab 唯一补全 fix'
 
+_widget_zpty_reset_line
+command rm -f -- "$WIDGET_ZPTY_OBSERVATION"
+WIDGET_ZPTY_SCENE_OUTPUT=''
+_widget_zpty_type 'bindkey -v' &&
+  _widget_zpty_wait_for_state 'bindkey -v' __any__ __any__ __any__ &&
+  zpty -wn git_notice_completion_zsh $'\r'
+zpty_status=$?
+assert_status 0 "$zpty_status" '真实 ZLE 执行 bindkey -v'
+command sleep 0.1
+_widget_zpty_drain_pending
+
+command rm -f -- "$WIDGET_ZPTY_OBSERVATION"
+WIDGET_ZPTY_SCENE_OUTPUT=''
+_widget_zpty_type 'git commit -m "' &&
+  _widget_zpty_wait_for_state 'git commit -m "' 'fix: :bug: ' __any__ vi-forward-char
+zpty_status=$?
+assert_status 0 "$zpty_status" '真实 ZLE vi keymap 显示 standalone 灰字'
+zpty -wn git_notice_completion_zsh $'\e[C' &&
+  _widget_zpty_wait_for_state 'git commit -m "fix: :bug: ' '' __any__ vi-forward-char
+zpty_status=$?
+if (( zpty_status != 0 )); then
+  _widget_zpty_drain_pending
+  print -u2 -r -- "  zpty vi right output: ${(qqq)WIDGET_ZPTY_SCENE_OUTPUT}"
+fi
+assert_status 0 "$zpty_status" 'standalone 灰字由真实 vi 右方向键接受'
+
+_widget_zpty_reset_line
+command rm -f -- "$WIDGET_ZPTY_OBSERVATION"
+WIDGET_ZPTY_SCENE_OUTPUT=''
+_widget_zpty_type 'git commit -m "修复登录状态"' &&
+  _widget_zpty_wait_for_state 'git commit -m "修复登录状态"' __any__ __any__ vi-forward-char
+zpty_status=$?
+assert_status 0 "$zpty_status" '真实 ZLE 输入待改写提交命令'
+
+command git -C "$widget_repo" rev-parse --verify HEAD >/dev/null 2>&1
+(( $? != 0 ))
+assert_status 0 "$?" '第一次 Enter 前 HEAD 不存在'
+zpty -wn git_notice_completion_zsh $'\r' &&
+  _widget_zpty_wait_for_state \
+    'git commit -m "fix: :bug: 修复登录状态"' \
+    '' \
+    rewritten \
+    vi-forward-char \
+    3
+zpty_status=$?
+assert_status 0 "$zpty_status" '第一次 Enter 真实改写 BUFFER 并稳定可观测'
+command git -C "$widget_repo" rev-parse --verify HEAD >/dev/null 2>&1
+(( $? != 0 ))
+assert_status 0 "$?" '第一次 Enter 后仍未创建 commit'
+
+zpty -wn git_notice_completion_zsh $'\r' &&
+  _widget_zpty_wait_for_commit 'fix: :bug: 修复登录状态'
+zpty_status=$?
+if (( zpty_status != 0 )); then
+  _widget_zpty_drain_pending
+  print -u2 -r -- "  zpty second enter output: ${(qqq)WIDGET_ZPTY_SCENE_OUTPUT}"
+fi
+assert_status 0 "$zpty_status" '第二次 Enter 真实创建 commit'
+assert_equal \
+  'fix: :bug: 修复登录状态' \
+  "$WIDGET_ZPTY_SUBJECT" \
+  '第二次 Enter 创建精确 subject'
+
 zpty -d git_notice_completion_zsh
-unfunction _widget_zpty_read_until
 unfunction _widget_zpty_drain
 unfunction _widget_zpty_drain_pending
 unfunction _widget_zpty_type
 unfunction _widget_zpty_wait_for_file
 unfunction _widget_zpty_read_observation
 unfunction _widget_zpty_wait_for_observation
+unfunction _widget_zpty_wait_for_state
+unfunction _widget_zpty_wait_for_commit
 unfunction _widget_zpty_reset_line
+
+print -r -- 'export const login = false' > "$widget_repo/src/login.ts"
+command git -C "$widget_repo" add src/login.ts
 
 GIT_NOTICE_ENABLED=1
 GIT_NOTICE_LAST_BUFFER='git commit -m "'
@@ -656,6 +791,66 @@ assert_equal \
   'zsh-autosuggestions|git_notice,history|user:_git_notice_accept_line|user:_git_notice_autosuggest_forward|"^I" git-notice-tab|builtin=builtin|builtin=builtin|builtin=builtin' \
   "$load_order_output" \
   'git-notice 先加载时 precmd 切换 renderer 且不覆盖首次保存 Widget'
+
+vi_load_order_output="$(
+  GIT_NOTICE_TEST_ROOT="$TEST_ROOT" /bin/zsh -dfic '
+    _zsh_autosuggest_fetch_suggestion() { return 0; }
+    _git_notice_autosuggest_vi_forward() { return 0; }
+    zle -N vi-forward-char _git_notice_autosuggest_vi_forward
+    source "$GIT_NOTICE_TEST_ROOT/git-notice.plugin.zsh"
+    autosuggest_vi="${widgets[vi-forward-char]}"
+    saved_vi="${widgets[git-notice-orig-vi-forward-char]-}"
+    source "$GIT_NOTICE_TEST_ROOT/git-notice.plugin.zsh"
+    unfunction _zsh_autosuggest_fetch_suggestion
+    _git_notice_configure_renderer
+    print -r -- "$autosuggest_vi|$saved_vi|${widgets[vi-forward-char]}|${widgets[git-notice-orig-vi-forward-char]-}"
+  ' 2>&1
+)"
+assert_equal \
+  'user:_git_notice_autosuggest_vi_forward|user:_git_notice_autosuggest_vi_forward|user:_git_notice_vi_forward_char|user:_git_notice_autosuggest_vi_forward' \
+  "$vi_load_order_output" \
+  'autosuggestions 先加载时保留 vi-forward-char 并在 standalone 恢复 wrapper'
+
+vi_load_order_output="$(
+  GIT_NOTICE_TEST_ROOT="$TEST_ROOT" /bin/zsh -dfic '
+    source "$GIT_NOTICE_TEST_ROOT/git-notice.plugin.zsh"
+    saved_vi="${widgets[git-notice-orig-vi-forward-char]-}"
+    _zsh_autosuggest_fetch_suggestion() { return 0; }
+    _git_notice_autosuggest_vi_forward() { return 0; }
+    zle -N vi-forward-char _git_notice_autosuggest_vi_forward
+    _git_notice_precmd
+    print -r -- "$GIT_NOTICE_RENDERER|${widgets[vi-forward-char]}|$saved_vi=${widgets[git-notice-orig-vi-forward-char]-}"
+  ' 2>&1
+)"
+assert_equal \
+  'zsh-autosuggestions|user:_git_notice_autosuggest_vi_forward|builtin=builtin' \
+  "$vi_load_order_output" \
+  'git-notice 先加载时 autosuggestions renderer 不覆盖 vi 绑定'
+
+plugin_retry_dir="$widget_repo/plugin-retry"
+command mkdir -p "$plugin_retry_dir/src"
+command cp "$TEST_ROOT/git-notice.plugin.zsh" "$plugin_retry_dir/git-notice.plugin.zsh"
+command cp "$TEST_ROOT/src/infer.zsh" "$plugin_retry_dir/src/infer.zsh"
+command cp "$TEST_ROOT/src/widgets.zsh" "$plugin_retry_dir/src/widgets.zsh"
+plugin_retry_output="$(
+  GIT_NOTICE_TEST_PLUGIN="$plugin_retry_dir/git-notice.plugin.zsh" \
+  GIT_NOTICE_TEST_CORE="$TEST_ROOT/src/core.zsh" \
+    /bin/zsh -dfc '
+      source "$GIT_NOTICE_TEST_PLUGIN" 2>/dev/null
+      first_status=$?
+      (( first_status != 0 ))
+      first_failed=$?
+      first_guard="${+GIT_NOTICE_PLUGIN_LOADED}"
+      command cp "$GIT_NOTICE_TEST_CORE" "${GIT_NOTICE_TEST_PLUGIN:h}/src/core.zsh"
+      source "$GIT_NOTICE_TEST_PLUGIN" 2>/dev/null
+      second_status=$?
+      print -r -- "$first_failed|$first_guard|$second_status|${GIT_NOTICE_PLUGIN_LOADED-}"
+    '
+)"
+assert_equal \
+  '0|0|0|1' \
+  "$plugin_retry_output" \
+  '源码加载失败后可在同一 Shell 重试且成功设置 guard'
 
 for directory in "${WIDGET_TEMP_DIRS[@]}"; do
   if [[ "$directory" == "${TMPDIR:-/tmp}/git-notice-widget."* ]]; then

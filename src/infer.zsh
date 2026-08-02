@@ -161,19 +161,22 @@ _git_notice_reset_cache() {
   GIT_NOTICE_CACHE_STATUS=''
 }
 
+_git_notice_mark_unavailable() {
+  _git_notice_reset_cache
+  GIT_NOTICE_CACHE_STATUS=unavailable
+}
+
 _git_notice_repository_inference() {
   emulate -L zsh
 
   local root branch raw
   root="$(command git rev-parse --show-toplevel 2>/dev/null)" || {
-    GIT_NOTICE_CACHE_STATUS=unavailable
-    GIT_NOTICE_CACHE_TYPE=''
+    _git_notice_mark_unavailable
     return 0
   }
 
   raw="$(command git diff --cached --raw --no-ext-diff 2>/dev/null)" || {
-    GIT_NOTICE_CACHE_STATUS=unavailable
-    GIT_NOTICE_CACHE_TYPE=''
+    _git_notice_mark_unavailable
     return 0
   }
 
@@ -200,17 +203,22 @@ _git_notice_repository_inference() {
     GIT_NOTICE_CACHE_STATUS=unique
     return 0
   elif (( whitespace_status > 1 )); then
-    GIT_NOTICE_CACHE_STATUS=unavailable
+    _git_notice_mark_unavailable
     return 0
   fi
 
-  local names
-  names="$(command git diff --cached --name-only --no-ext-diff 2>/dev/null)" || {
-    GIT_NOTICE_CACHE_STATUS=unavailable
+  local relative_path
+  local -a paths name_status
+  paths=()
+  command git diff --cached --name-only -z --no-ext-diff 2>/dev/null |
+    while IFS= read -r -d $'\0' relative_path; do
+      paths+=("$relative_path")
+    done
+  name_status=("${pipestatus[@]}")
+  if (( name_status[1] != 0 || name_status[2] != 0 )); then
+    _git_notice_mark_unavailable
     return 0
-  }
-  local -a paths
-  paths=("${(@f)names}")
+  fi
 
   if _git_notice_infer_paths "${paths[@]}"; then
     GIT_NOTICE_CACHE_TYPE="$REPLY"

@@ -180,6 +180,76 @@ _git_notice_infer_type ''
 assert_equal docs "$REPLY" '未暂存源码不参与推导'
 cd "$infer_original_directory"
 
+_infer_new_repo
+special_paths_repo="$REPLY"
+_infer_write "$special_paths_repo" 'docs/说明.md' '# 中文文档'
+_infer_write "$special_paths_repo" 'docs/space guide.md' '# Space'
+newline_doc_path=$'docs/line\nbreak.md'
+_infer_write "$special_paths_repo" "$newline_doc_path" '# Newline'
+command git -C "$special_paths_repo" add -- \
+  'docs/说明.md' \
+  'docs/space guide.md' \
+  "$newline_doc_path"
+cd "$special_paths_repo"
+_git_notice_reset_cache
+_git_notice_infer_type ''
+assert_equal unique "$GIT_NOTICE_INFER_STATUS" 'NUL 路径读取保持唯一类别'
+assert_equal docs "$REPLY" '中文、空格和换行文档路径推导 docs'
+cd "$infer_original_directory"
+
+_infer_new_repo
+recovery_repo="$REPLY"
+_infer_write "$recovery_repo" README.md '# Recovery'
+command git -C "$recovery_repo" add README.md
+non_repo="$(mktemp -d "${TMPDIR:-/tmp}/git-notice-test.XXXXXX")"
+INFER_TEMP_DIRS+=("$non_repo")
+cd "$recovery_repo"
+_git_notice_reset_cache
+_git_notice_infer_type ''
+assert_equal docs "$REPLY" '恢复场景先缓存仓库推导'
+cd "$non_repo"
+_git_notice_infer_type ''
+assert_equal unavailable "$GIT_NOTICE_INFER_STATUS" '离开仓库后读取不可用'
+cd "$recovery_repo"
+_git_notice_infer_type ''
+assert_equal unique "$GIT_NOTICE_INFER_STATUS" '返回原仓库后重新推导'
+assert_equal docs "$REPLY" '返回原仓库后恢复 docs'
+
+command cp .git/index .git/index.git-notice-backup
+print -r -- invalid-index > .git/index
+_git_notice_infer_type ''
+assert_equal unavailable "$GIT_NOTICE_INFER_STATUS" '一次性 Git 读取失败返回 unavailable'
+command mv -f .git/index.git-notice-backup .git/index
+_git_notice_infer_type ''
+assert_equal unique "$GIT_NOTICE_INFER_STATUS" '一次性 Git 读取失败后重新计算'
+assert_equal docs "$REPLY" '一次性 Git 读取失败后恢复 docs'
+
+real_git="${commands[git]}"
+git_wrapper_dir="$(mktemp -d "${TMPDIR:-/tmp}/git-notice-test.XXXXXX")"
+INFER_TEMP_DIRS+=("$git_wrapper_dir")
+{
+  print -r -- '#!/bin/zsh'
+  print -r -- 'if [[ "$1" == diff && "$2" == --cached && "$3" == --name-only && "$4" == -z && "$5" == --no-ext-diff ]]; then'
+  print -r -- '  exit 42'
+  print -r -- 'fi'
+  print -r -- 'exec "$GIT_NOTICE_TEST_REAL_GIT" "$@"'
+} > "$git_wrapper_dir/git"
+command chmod +x "$git_wrapper_dir/git"
+infer_original_path="$PATH"
+PATH="$git_wrapper_dir:$PATH"
+export GIT_NOTICE_TEST_REAL_GIT="$real_git"
+rehash
+_git_notice_reset_cache
+_git_notice_infer_type ''
+assert_equal unavailable "$GIT_NOTICE_INFER_STATUS" 'name-only -z 命令失败状态不被吞掉'
+PATH="$infer_original_path"
+unset GIT_NOTICE_TEST_REAL_GIT
+rehash
+_git_notice_infer_type ''
+assert_equal unique "$GIT_NOTICE_INFER_STATUS" 'name-only -z 失败后恢复时重新计算'
+assert_equal docs "$REPLY" 'name-only -z 失败后恢复 docs'
+cd "$infer_original_directory"
+
 for directory in "${INFER_TEMP_DIRS[@]}"; do
   if [[ "$directory" == "${TMPDIR:-/tmp}/git-notice-test."* ]]; then
     command rm -rf -- "$directory"

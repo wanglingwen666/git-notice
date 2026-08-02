@@ -34,19 +34,64 @@ _git_notice_parse_buffer() {
 
   local buffer="$1"
   local -i cursor="${2:-${#1}}"
-  local -a words
-  words=("${(@z)buffer}")
+  local -a tokens token_starts token_ends token_quotes
+  local -i index=1 token_start token_end escaped=0
+  local quote='' character token
 
-  (( ${#words} >= 4 )) || return 1
-  [[ "${words[1]}" == git && "${words[2]}" == commit ]] || return 1
+  while (( index <= ${#buffer} )); do
+    while (( index <= ${#buffer} )) && [[ "${buffer[index]}" == [[:space:]] ]]; do
+      (( index += 1 ))
+    done
+    (( index <= ${#buffer} )) || break
 
-  local -i index option_index=0 option_count=0
-  for (( index = 3; index <= ${#words}; index += 1 )); do
-    case "${words[index]}" in
+    token_start=$index
+    quote=''
+    escaped=0
+    while (( index <= ${#buffer} )); do
+      character="${buffer[index]}"
+      if [[ -n "$quote" ]]; then
+        if [[ "$quote" == "'" ]]; then
+          [[ "$character" == "'" ]] && quote=''
+        elif (( escaped )); then
+          escaped=0
+        elif [[ "$character" == \\ ]]; then
+          escaped=1
+        elif [[ "$character" == '"' ]]; then
+          quote=''
+        fi
+      elif (( escaped )); then
+        escaped=0
+      elif [[ "$character" == \\ ]]; then
+        escaped=1
+      elif [[ "$character" == "'" ]]; then
+        quote="'"
+      elif [[ "$character" == '"' ]]; then
+        quote='"'
+      elif [[ "$character" == [[:space:]] ]]; then
+        break
+      fi
+      (( index += 1 ))
+    done
+
+    (( escaped )) && return 1
+    token_end=$(( index - 1 ))
+    tokens+=("${buffer[token_start,token_end]}")
+    token_starts+=("$token_start")
+    token_ends+=("$token_end")
+    token_quotes+=("$quote")
+  done
+
+  (( ${#tokens} >= 4 )) || return 1
+  [[ "${tokens[1]}" == git && "${tokens[2]}" == commit ]] || return 1
+
+  local -i option_index=0 option_count=0
+  for (( index = 3; index <= ${#tokens}; index += 1 )); do
+    token="${tokens[index]}"
+    case "$token" in
       (--)
         break
         ;;
-      (-a|-am|-ma|--all)
+      (--all)
         return 1
         ;;
       (-m|--message)
@@ -54,19 +99,22 @@ _git_notice_parse_buffer() {
         option_index=$index
         ;;
     esac
+
+    if [[ "$token" == -?* && "$token" != --* ]]; then
+      [[ "${token#-}" == *a* ]] && return 1
+      [[ "$token" != -m && "${token#-}" == *m* ]] && return 1
+    elif [[ "$token" == --message?* ]]; then
+      return 1
+    fi
   done
 
-  (( option_count == 1 && option_index < ${#words} )) || return 1
-  [[ "${words[option_index + 1]}" == \"* ]] || return 1
+  (( option_count == 1 && option_index < ${#tokens} )) || return 1
+  local -i message_index=$(( option_index + 1 ))
+  [[ "${tokens[message_index]}" == \"* ]] || return 1
 
-  local option="${words[option_index]}"
-  local expression="(^|[[:space:]])${option}[[:space:]]+\""
-  [[ "$buffer" =~ $expression ]] || return 1
-
-  local -i opening_end=$MEND
+  local -i opening_end="${token_starts[message_index]}"
   local -i closing_index=0
-  local -i escaped=0
-  local character
+  escaped=0
 
   for (( index = opening_end + 1; index <= ${#buffer}; index += 1 )); do
     character="${buffer[index]}"
@@ -84,8 +132,11 @@ _git_notice_parse_buffer() {
     fi
   done
 
-  if (( closing_index > 0 && closing_index < ${#buffer} )); then
-    [[ "${buffer[closing_index + 1]}" == [[:space:]] ]] || return 1
+  if (( closing_index > 0 )); then
+    (( closing_index == token_ends[message_index] )) || return 1
+  else
+    [[ "${token_quotes[message_index]}" == '"' ]] || return 1
+    (( message_index == ${#tokens} )) || return 1
   fi
 
   typeset -g GIT_NOTICE_PARSE_BEFORE="${buffer[1,opening_end]}"

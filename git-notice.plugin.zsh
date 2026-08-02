@@ -1,12 +1,11 @@
 if (( ${+GIT_NOTICE_PLUGIN_LOADED} )); then
   return 0
 fi
-typeset -gi GIT_NOTICE_PLUGIN_LOADED=1
 
-typeset -gr GIT_NOTICE_ROOT="${${(%):-%N}:A:h}"
-source "${GIT_NOTICE_ROOT}/src/core.zsh"
-source "${GIT_NOTICE_ROOT}/src/infer.zsh"
-source "${GIT_NOTICE_ROOT}/src/widgets.zsh"
+typeset -g GIT_NOTICE_ROOT="${${(%):-%N}:A:h}"
+source "${GIT_NOTICE_ROOT}/src/core.zsh" || return $?
+source "${GIT_NOTICE_ROOT}/src/infer.zsh" || return $?
+source "${GIT_NOTICE_ROOT}/src/widgets.zsh" || return $?
 
 _git_notice_init() {
   [[ -o interactive ]] || return 0
@@ -17,4 +16,5 @@ _git_notice_init() {
   add-zsh-hook precmd _git_notice_precmd
 }
 
-_git_notice_init
+_git_notice_init || return $?
+typeset -gi GIT_NOTICE_PLUGIN_LOADED=1

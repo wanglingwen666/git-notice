@@ -39,6 +39,14 @@ buffer='git commit -am "修复登录"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '拒绝 git commit -am'
 
+buffer='git commit -qa -m "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝包含 a 的 -qa 短选项簇'
+
+buffer='git commit -aq -m "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝包含 a 的 -aq 短选项簇'
+
 buffer='git tag -m "v1.0.0"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '不接管其他 Git 子命令'
@@ -63,9 +71,47 @@ buffer='git commit -m "标题" -m "正文"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '拒绝多个消息参数'
 
+buffer='git commit -m "标题" -m"正文"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝独立消息加 attached -m 第二消息'
+
+buffer='git commit --message "标题" --message="正文"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝独立消息加 attached --message 第二消息'
+
+buffer='git commit -qm "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝组合消息短选项'
+
 buffer='git commit -- -m "修复"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '忽略 -- 后的 pathspec 消息参数'
+
+buffer='git commit -m "修复" -- -a -m"path"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 0 "$?" '-- 后 pathspec 不参与选项拒绝判断'
+
+buffer='git commit --author "Name -m " -m "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 0 "$?" '消息边界绑定到词法扫描找到的 -m'
+assert_equal \
+  'git commit --author "Name -m " -m "' \
+  "$GIT_NOTICE_PARSE_BEFORE" \
+  '前置双引号参数中的 -m 文本不干扰消息边界'
+assert_equal '修复登录' "$GIT_NOTICE_PARSE_MESSAGE" '提取唯一 -m 的真实消息'
+
+buffer='git commit --author "Name --message " --message "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 0 "$?" '消息边界绑定到词法扫描找到的 --message'
+assert_equal \
+  'git commit --author "Name --message " --message "' \
+  "$GIT_NOTICE_PARSE_BEFORE" \
+  '前置双引号参数中的 --message 文本不干扰消息边界'
+
+buffer='git commit -m "修复 \"登录\" 状态"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 0 "$?" '消息中的转义双引号保持可解析'
+assert_equal '修复 \"登录\" 状态' "$GIT_NOTICE_PARSE_MESSAGE" '转义双引号不提前结束消息'
 
 buffer='git commit -m "修复""拼接"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
@@ -109,3 +155,20 @@ assert_equal '新增导出' "$GIT_NOTICE_MESSAGE_SUBJECT" '返回合法前缀描
 
 _git_notice_has_conventional_prefix 'fix: :sparkles: 用户主动输入'
 assert_status 0 "$?" '识别已有 Conventional 前缀'
+
+runner_fixture="$(mktemp -d "${TMPDIR:-/tmp}/git-notice-runner.XXXXXX")"
+command mkdir -p "$runner_fixture/tests"
+command cp "$TEST_ROOT/tests/run.zsh" "$runner_fixture/tests/run.zsh"
+print -r -- 'return 1' > "$runner_fixture/tests/failing_test.zsh"
+runner_output="$(/bin/zsh "$runner_fixture/tests/run.zsh" 2>&1)"
+runner_status=$?
+assert_status 1 "$runner_status" '测试文件 source 非零时运行器失败'
+
+command rm -f -- "$runner_fixture/tests/failing_test.zsh"
+runner_output="$(/bin/zsh "$runner_fixture/tests/run.zsh" 2>&1)"
+runner_status=$?
+assert_status 1 "$runner_status" '未发现测试文件时运行器失败'
+
+if [[ "$runner_fixture" == "${TMPDIR:-/tmp}/git-notice-runner."* ]]; then
+  command rm -rf -- "$runner_fixture"
+fi
