@@ -71,6 +71,18 @@ buffer="git commit \$'-a' -m \"修复登录\""
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '无法安全解析 ANSI-C 引号选项时委托'
 
+buffer=$'git commit --\\\nall -m "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝反斜杠续行拼接的 --all'
+
+buffer=$'git commit --all\\\n=true -m "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝反斜杠续行拼接的 --all 等号形式'
+
+buffer=$'git commit -\\\na -m "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝反斜杠续行拼接的短 -a'
+
 buffer='git commit --all=true -m "修复登录"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '拒绝 --all 等号形式'
@@ -138,6 +150,10 @@ assert_status 0 "$?" '-- 后 pathspec 不参与选项拒绝判断'
 buffer='git commit -m "修复" "--" "-a" "--message=正文"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 0 "$?" '引号化 -- 后 pathspec 不参与选项拒绝判断'
+
+buffer=$'git commit -m "修复" -- -\\\na --all\\\n=true'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 0 "$?" '-- 后反斜杠续行 pathspec 不参与选项拒绝判断'
 
 buffer='git commit "-m" "修复登录"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"

@@ -74,7 +74,7 @@ _git_notice_parse_buffer() {
           token_value+="$character"
         fi
       elif (( escaped )); then
-        token_value+="$character"
+        [[ "$character" == $'\n' ]] || token_value+="$character"
         escaped=0
       elif [[ "$character" == \\ ]]; then
         escaped=1
