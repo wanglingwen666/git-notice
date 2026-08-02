@@ -47,6 +47,42 @@ buffer='git commit -aq -m "修复登录"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '拒绝包含 a 的 -aq 短选项簇'
 
+buffer='git commit "-a" -m "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝双引号包裹的 -a'
+
+buffer="git commit '-a' -m \"修复登录\""
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝单引号包裹的 -a'
+
+buffer='git commit "-qa" -m "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝双引号包裹的 -qa'
+
+buffer="git commit '-qa' -m \"修复登录\""
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝单引号包裹的 -qa'
+
+buffer='git commit "$GIT_NOTICE_OPTION" -m "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '无法安全展开动态选项时委托'
+
+buffer="git commit \$'-a' -m \"修复登录\""
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '无法安全解析 ANSI-C 引号选项时委托'
+
+buffer='git commit --all=true -m "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝 --all 等号形式'
+
+buffer='git commit "--all=true" -m "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝双引号包裹的 --all 等号形式'
+
+buffer="git commit '--all=true' -m \"修复登录\""
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝单引号包裹的 --all 等号形式'
+
 buffer='git tag -m "v1.0.0"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '不接管其他 Git 子命令'
@@ -79,6 +115,14 @@ buffer='git commit --message "标题" --message="正文"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '拒绝独立消息加 attached --message 第二消息'
 
+buffer='git commit -m "标题" "--message=正文"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝双引号包裹的 attached 第二消息'
+
+buffer="git commit -m \"标题\" '--message=正文'"
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 1 "$?" '拒绝单引号包裹的 attached 第二消息'
+
 buffer='git commit -qm "修复登录"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 1 "$?" '拒绝组合消息短选项'
@@ -90,6 +134,20 @@ assert_status 1 "$?" '忽略 -- 后的 pathspec 消息参数'
 buffer='git commit -m "修复" -- -a -m"path"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"
 assert_status 0 "$?" '-- 后 pathspec 不参与选项拒绝判断'
+
+buffer='git commit -m "修复" "--" "-a" "--message=正文"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 0 "$?" '引号化 -- 后 pathspec 不参与选项拒绝判断'
+
+buffer='git commit "-m" "修复登录"'
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 0 "$?" '支持双引号包裹的精确 -m 选项'
+assert_equal '修复登录' "$GIT_NOTICE_PARSE_MESSAGE" '引号化精确 -m 保持消息边界'
+
+buffer="git commit '--message' \"修复登录\""
+_git_notice_parse_buffer "$buffer" "${#buffer}"
+assert_status 0 "$?" '支持单引号包裹的精确 --message 选项'
+assert_equal '修复登录' "$GIT_NOTICE_PARSE_MESSAGE" '引号化精确 --message 保持消息边界'
 
 buffer='git commit --author "Name -m " -m "修复登录"'
 _git_notice_parse_buffer "$buffer" "${#buffer}"

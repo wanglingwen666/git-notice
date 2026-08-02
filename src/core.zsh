@@ -34,9 +34,9 @@ _git_notice_parse_buffer() {
 
   local buffer="$1"
   local -i cursor="${2:-${#1}}"
-  local -a tokens token_starts token_ends token_quotes
-  local -i index=1 token_start token_end escaped=0
-  local quote='' character token
+  local -a tokens token_values token_safe token_starts token_ends token_quotes
+  local -i index=1 token_start token_end escaped=0 token_is_safe=1
+  local quote='' character token token_value=''
 
   while (( index <= ${#buffer} )); do
     while (( index <= ${#buffer} )) && [[ "${buffer[index]}" == [[:space:]] ]]; do
@@ -47,19 +47,34 @@ _git_notice_parse_buffer() {
     token_start=$index
     quote=''
     escaped=0
+    token_is_safe=1
+    token_value=''
     while (( index <= ${#buffer} )); do
       character="${buffer[index]}"
       if [[ -n "$quote" ]]; then
         if [[ "$quote" == "'" ]]; then
-          [[ "$character" == "'" ]] && quote=''
+          if [[ "$character" == "'" ]]; then
+            quote=''
+          else
+            token_value+="$character"
+          fi
         elif (( escaped )); then
+          case "$character" in
+            ('"'|\\|'$'|'`') token_value+="$character" ;;
+            ($'\n') ;;
+            (*) token_value+="\\${character}" ;;
+          esac
           escaped=0
         elif [[ "$character" == \\ ]]; then
           escaped=1
         elif [[ "$character" == '"' ]]; then
           quote=''
+        else
+          [[ "$character" == '$' || "$character" == '`' ]] && token_is_safe=0
+          token_value+="$character"
         fi
       elif (( escaped )); then
+        token_value+="$character"
         escaped=0
       elif [[ "$character" == \\ ]]; then
         escaped=1
@@ -69,6 +84,13 @@ _git_notice_parse_buffer() {
         quote='"'
       elif [[ "$character" == [[:space:]] ]]; then
         break
+      else
+        case "$character" in
+          ('$'|'`'|'*'|'?'|'['|'{'|'}'|'~'|';'|'|'|'&'|'<'|'>'|'('|')')
+            token_is_safe=0
+            ;;
+        esac
+        token_value+="$character"
       fi
       (( index += 1 ))
     done
@@ -76,6 +98,8 @@ _git_notice_parse_buffer() {
     (( escaped )) && return 1
     token_end=$(( index - 1 ))
     tokens+=("${buffer[token_start,token_end]}")
+    token_values+=("$token_value")
+    token_safe+=("$token_is_safe")
     token_starts+=("$token_start")
     token_ends+=("$token_end")
     token_quotes+=("$quote")
@@ -86,17 +110,20 @@ _git_notice_parse_buffer() {
 
   local -i option_index=0 option_count=0
   for (( index = 3; index <= ${#tokens}; index += 1 )); do
-    token="${tokens[index]}"
+    (( token_safe[index] )) || return 1
+    token="${token_values[index]}"
     case "$token" in
       (--)
         break
         ;;
-      (--all)
+      (--all|--all=*)
         return 1
         ;;
       (-m|--message)
         (( option_count += 1 ))
         option_index=$index
+        (( index += 1 ))
+        continue
         ;;
     esac
 
