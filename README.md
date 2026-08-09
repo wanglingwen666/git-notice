@@ -1,61 +1,73 @@
 # git-notice
 
-`git-notice` 是一个纯本地 Zsh 插件，为 `git commit -m` 提供 Conventional Commit 类型与 Gitmoji 补全。
+`git-notice` 是一个纯本地 Zsh 插件，只为 `git commit -m` 提供 Conventional Commit 类型与 Gitmoji 的 Tab 补全。
+
+它不会分析暂存改动或分支，不会猜测提交类型，不显示灰字，也不会接管方向键或回车。
 
 ## 要求
 
 - Zsh 5.9
 - Git
 
-运行时不需要 Oh My Zsh、uTools、Node.js、Python、AI 服务或网络连接。
+运行时不需要 Oh My Zsh、uTools、Node.js、Python、AI 服务或网络连接，也不依赖 `zsh-autosuggestions`。
 
 ## 安装
 
-在 `~/.zshrc` 中 source 插件入口：
+克隆仓库：
 
 ```zsh
-source "/Users/wanglingwen/AI-creator/git-notice/git-notice.plugin.zsh"
+git clone https://github.com/wanglingwen666/git-notice.git "$HOME/.git-notice"
 ```
 
-如果以后移动仓库，请同步修改该路径。重新启动 Zsh，或在当前会话手动 source 修改后的 `~/.zshrc`：
+然后在 `~/.zshrc` 中 source 插件入口：
 
 ```zsh
-source ~/.zshrc
+source "$HOME/.git-notice/git-notice.plugin.zsh"
+```
+
+启动一个新的 Zsh：
+
+```zsh
+exec zsh
 ```
 
 插件可独立运行，不要求安装 Oh My Zsh 或其他插件管理器。
 
 ## 使用
 
-暂存改动后输入：
-
-```zsh
-git commit -m "
-```
-
-推导结果唯一时，终端会显示灰色类型与 Gitmoji。按右方向键接受，再输入自定义描述。
-
-Tab 使用原生候选语义：
+输入到消息开头后按 Tab：
 
 ```text
-f<Tab>  -> 显示 feat、fix
-fe<Tab> -> feat: :sparkles:
-fi<Tab> -> fix: :bug:
+git commit -m "<Tab>       -> git commit -m "|"，显示全部类型
+git commit -m ""<Tab>      -> git commit -m "|"，显示全部类型
+git commit -m "f<Tab>      -> git commit -m "f|"，显示 feat、fix
+git commit -m "fe<Tab>     -> git commit -m "feat: :sparkles: |"
+git commit -m "fi<Tab>     -> git commit -m "fix: :bug: |"
 ```
 
-如果先输入描述：
+上面的 `|` 只表示光标位置。插件会自动保留或补充 ASCII 右双引号，光标始终位于消息引号内部。
+
+支持先写任务编号，再补全类型：
+
+```text
+git commit -m "50971 fi<Tab>
+                     ↓
+git commit -m "50971 fix: :bug: |"
+```
+
+补全后继续输入描述并闭合双引号，例如：
 
 ```zsh
-git commit -m "修复登录状态"
+git commit -m "50971 fix: :bug: 支持产品不允许票号检票"
 ```
 
-第一次回车只改写为：
+如果中文输入法在 ASCII 双引号后额外输入了中文左引号 `“`，也可以直接按 Tab：
 
-```zsh
-git commit -m "fix: :bug: 修复登录状态"
+```text
+git commit -m "“<Tab>      -> git commit -m "|"，移除 “ 并显示全部类型
 ```
 
-此时不会创建 commit；第二次回车才执行提交。
+回车始终保持 Zsh 原有行为，一次回车就会原样执行命令；插件不会改写 Commit Message。
 
 ## 类型映射
 
@@ -73,20 +85,6 @@ git commit -m "fix: :bug: 修复登录状态"
 | `chore` | `:package:` |
 | `revert` | `:rewind:` |
 
-## 本地推导
-
-推导顺序为：
-
-1. 用户手动选择的合法类型。
-2. 用户描述中的明确关键词。
-3. 暂存差异忽略空白后无实质变化时推导为 `style`；此规则优先于路径分类。
-4. 全部暂存文件所属的单一专用类别。
-5. 分支名前缀。
-
-存在歧义时不会选择默认类型，也不会自动执行提交。
-
-插件只执行只读 Git 命令；仓库根和分支来自只读元数据，暂存内容只来自 `git diff --cached`。未暂存修改不参与推导。插件不会修改工作区、暂存区或 Git 配置。
-
 ## 支持范围
 
 支持由空格分隔、使用双引号包裹且只包含一个消息参数的命令，例如：
@@ -97,23 +95,11 @@ git commit --message "消息"
 git commit --no-verify -m "消息"
 ```
 
-第一版不支持：
-
-- Conventional Commit scope，例如 `feat(auth): ...`。
-- 多个 `-m` 或 `--message` 参数。
-- `git commit -am`（以及 `-a`、`--all`）。
-- `git -C`。
-- Git alias。
-- 单引号消息，例如 `git commit -m '消息'`。
-- 无引号消息，例如 `git commit -m 消息`。
-- attached message，例如 `git commit -m"消息"` 或 `git commit --message="消息"`。
-- AI 推导或任何 AI 服务。
-
-超出支持范围的命令会交回原有 ZLE/Git 行为，插件不会改写它们。
+不支持 scope、多 `-m`、`-am`、`git -C`、Git alias、单引号、无引号或 attached message。超出范围时，Tab 会交回原有 ZLE 补全行为。
 
 ## zsh-autosuggestions（可选）
 
-`zsh-autosuggestions` 只是可选集成，不是 `git-notice` 的运行依赖。检测到它时，`git-notice` 会注册自己的 suggestion strategy；其他命令仍使用原有 history 或 completion 策略。不安装时，插件使用自身的灰字渲染与右方向键接受逻辑。
+`zsh-autosuggestions` 不是运行依赖。两者可以同时加载；`git-notice` 不修改 `ZSH_AUTOSUGGEST_STRATEGY`，也不接管其灰字或方向键行为。
 
 插件不会替换系统 `_git` 补全函数，也不会修改全局 `zstyle`。
 
@@ -124,7 +110,7 @@ git-notice-disable
 git-notice-enable
 ```
 
-这两个命令只影响当前 Zsh 会话，不编辑 `~/.zshrc`。
+这两个命令只控制 Gitmoji Tab 补全，不编辑 `~/.zshrc`。
 
 ## 测试
 
@@ -143,11 +129,9 @@ git diff --check
 
 ## 排错
 
-- 没有灰字：确认当前目录属于 Git 仓库，并且存在暂存改动。
-- 没有自动选择：当前改动可能同时匹配多个类型，使用 Tab 明确选择。
-- Tab 行为异常：执行 `bindkey '^I'`，确认输出包含 `git-notice-tab`；再使用 `git-notice-disable` 对比原生行为。
-- 类型未识别：业务源码变更不会仅凭新增、删除或修改动作猜测 `feat`、`fix` 或 `refactor`；可通过描述关键词、分支前缀或 Tab 明确类型。
-- 输入命令未被改写：确认命令使用支持的 `git commit -m "消息"` 形式，并且不属于上面的不支持范围。
+- 新行为未生效：当前 Shell 可能仍保留旧 Widget，执行 `exec zsh` 或打开新终端。
+- Tab 行为异常：执行 `bindkey '^I'`，确认输出包含 `git-notice-tab`；再使用 `git-notice-disable` 对比原始 Tab。
+- 输入未补全：确认光标位于双引号消息的类型前缀末尾，并使用受支持的命令格式。
 
 ## 卸载
 
